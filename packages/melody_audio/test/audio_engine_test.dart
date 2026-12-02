@@ -1,6 +1,7 @@
 import "dart:async";
 import "dart:collection";
 
+import "package:audio_session/audio_session.dart";
 import "package:melody_audio/src/audio_engine.dart";
 import "package:melody_audio/src/equalizer.dart";
 import "package:melody_audio/src/system_media_session.dart";
@@ -264,6 +265,102 @@ void main() {
       expect(playbackState().trackId, "a");
     },
   );
+
+  group("a selection that loads during an interruption", () {
+    final callBegan = AudioInterruptionEvent(true, AudioInterruptionType.pause);
+    final callEnded = AudioInterruptionEvent(
+      false,
+      AudioInterruptionType.pause,
+    );
+
+    tearDown(() => engine.interruption(callEnded));
+
+    Future<void> loadDuringInterruption(AudioInterruptionEvent event) async {
+      await setQueue(["a"], 0, autoplay: true);
+      await _settle();
+      final gate = audio.loadGate = Completer<void>();
+      final selection = setQueue(["b"], 0, generation: 4, autoplay: true);
+      await _settle();
+      engine.interruption(event);
+      gate.complete();
+      await selection;
+      await _settle();
+    }
+
+    test("waits for the interruption to end", () async {
+      await loadDuringInterruption(callBegan);
+      expect(playbackState().trackId, "b");
+      expect(audio.last.playing, isFalse);
+
+      engine.interruption(callEnded);
+      await _settle();
+      expect(audio.last.playing, isTrue);
+    });
+
+    test("stays paused if the user paused meanwhile", () async {
+      await loadDuringInterruption(callBegan);
+      await engine.pause();
+      engine.interruption(callEnded);
+      await _settle();
+
+      expect(audio.last.playing, isFalse);
+    });
+
+    test("is not held when another app takes the output for good", () async {
+      await loadDuringInterruption(callBegan);
+      engine.interruption(
+        AudioInterruptionEvent(true, AudioInterruptionType.unknown),
+      );
+      // Android sends nothing more; a later selection plays at once.
+      await setQueue(["c"], 0, generation: 6, autoplay: true);
+      await _settle();
+
+      expect(audio.last.playing, isTrue);
+    });
+
+    test("a decoder moving on to the next row waits too", () async {
+      final queue = [for (var i = 0; i < 30; i++) "t$i"];
+      await setQueue(queue, 0, autoplay: true);
+      final player = audio.last;
+      await _settle();
+
+      // The track ends just as the call begins.
+      engine.interruption(callBegan);
+      player.complete();
+      await _settle();
+      expect(playbackState().trackId, "t1");
+      expect(player.playing, isFalse);
+
+      engine.interruption(callEnded);
+      await _settle();
+      expect(player.playing, isTrue);
+    });
+
+    test("Play during the interruption plays at once", () async {
+      await setQueue(["a"], 0, autoplay: true);
+      await _settle();
+      engine.interruption(callBegan);
+      final gate = audio.loadGate = Completer<void>();
+      final selection = setQueue(["b"], 0, generation: 4);
+      await _settle();
+
+      unawaited(engine.play());
+      gate.complete();
+      await selection;
+      await _settle();
+
+      expect(playbackState().trackId, "b");
+      expect(audio.last.playing, isTrue);
+    });
+
+    test("ducking holds nothing", () async {
+      await loadDuringInterruption(
+        AudioInterruptionEvent(true, AudioInterruptionType.duck),
+      );
+
+      expect(audio.last.playing, isTrue);
+    });
+  });
 
   group("the decoder's window", () {
     List<String> tracks(int count) => [for (var i = 0; i < count; i++) "t$i"];
