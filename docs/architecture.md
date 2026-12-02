@@ -73,7 +73,11 @@ committed, as Flutter's templates expect, and so are the `pubspec.lock` and
   the two reference each other; the cycle stays inside `ui/`.
 - `ui/desktop/` and `ui/mobile/` never import each other. Both use
   `ui/controllers/` and `ui/shared/`.
-- Only `worker/` talks to Python, and only `audio/` talks to the audio plugin.
+- Only `worker/` talks to Python, and only `audio/` drives the audio plugin's
+  `AudioEngine` and `SystemMediaSession`. Other code may use the plugin's value
+  types (`AudioQueueItem`, `MediaSessionState`, `MediaCommand`, ...) and
+  `AndroidPlatform`, its separate channel for Android folders, audio access,
+  and the Files app.
 - `worker/` (Python) contains no application policy. It receives yt-dlp
   options and ytmusicapi call arguments from the app, returns trimmed info
   dictionaries, JSON-safe ytmusicapi replies, and raw failure facts, and

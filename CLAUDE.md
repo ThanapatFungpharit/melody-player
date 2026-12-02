@@ -42,7 +42,7 @@ Boundaries to keep:
 
 - `core/` never imports `application/` or UI, and `application/` never imports UI.
 - `ui/desktop/` and `ui/mobile/` never import each other. Both presentations use `ui/controllers/` and `ui/shared/`, so a feature usually needs both shells updated.
-- Only `app/lib/worker/` talks to Python, and only `app/lib/audio/` talks to the `melody_audio` plugin.
+- Only `app/lib/worker/` talks to Python, and only `app/lib/audio/` drives the `melody_audio` engine and media session. Other code may use the plugin's value types (`AudioQueueItem`, `MediaSessionState`, `MediaCommand`, ...) and `AndroidPlatform` (Android folders, audio access, the Files app).
 - `AppPaths` (`platform/paths.dart`) is the only place that names a location.
 
 **Python boundary.** Anything that doesn't need ytmusicapi or yt-dlp belongs in Dart. The worker (`worker/src/melody_worker/`) holds no application policy: option building, result mapping, and failure classification (`core/errors.dart`) are all Dart. New operations go in `WorkerClient` with typed results; UI and application code never build frames or touch serious_python. Production uses `BridgeTransport` (FFI to the embedded interpreter), while development and integration tests use `ProcessTransport` (stdio, enabled by `MELODY_WORKER_PYTHON`).
