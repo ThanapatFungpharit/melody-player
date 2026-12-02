@@ -271,6 +271,45 @@ def test_cancel_stops_a_running_download(worker, tmp_path) -> None:
     assert not (tmp_path / "song.mp3").exists()
 
 
+def _settled(instance: Worker) -> None:
+    """Nothing is left registered: no download, no pending cancellation."""
+    # The reply is sent after the task is forgotten, so this holds as soon as
+    # the reply arrived.
+    assert instance._downloading == set()
+    assert instance._cancelled == set()
+
+
+def test_a_cancel_after_the_download_ended_is_forgotten(worker, tmp_path) -> None:
+    instance, frames = worker
+    download = {
+        "op": "download",
+        "task": "t3",
+        "url": "u",
+        "directory": str(tmp_path),
+    }
+    request(instance, {"id": 7, **download})
+    assert response(frames, 7)["result"] == {"cancelled": False}
+    # The app may cancel just as a download completes.
+    request(instance, {"id": 8, "op": "cancel", "task": "t3"})
+    assert response(frames, 8)["result"] is True
+    _settled(instance)
+    (tmp_path / "song.mp3").unlink()
+    # The late cancel does not reach a later download.
+    request(instance, {"id": 9, **download})
+    assert response(frames, 9)["result"] == {"cancelled": False}
+    _settled(instance)
+
+
+def test_a_refused_download_is_not_left_registered(worker) -> None:
+    instance, frames = worker
+    request(
+        instance,
+        {"id": 10, "op": "download", "task": "t4", "url": "", "directory": "."},
+    )
+    assert response(frames, 10)["ok"] is False
+    _settled(instance)
+
+
 def test_unknown_operations_are_rejected(worker) -> None:
     instance, frames = worker
     request(instance, {"id": 6, "op": "shell"})
