@@ -442,7 +442,9 @@ Rules that keep it predictable:
 - **One temporary-file convention.** Every atomic write and copy goes through
   `temporarySibling` (`.melody-tmp-<16 hex><extension>`, the extension kept
   for Android's `Music`), and `removeStaleTemporaries` recognizes exactly
-  those names (plus the Python releases' `mkstemp` names).
+  those names (plus the Python releases' `mkstemp` names: `.melody-import-*`
+  everywhere, and their generic `.<name>.<random>.tmp` state writes only in
+  Melody's own data folders, never in a music folder).
 - **Stored paths are relative where Melody owns the folder.** Library
   filenames are relative to the music folder, and are validated against traversal
   before use. Absolute paths remain only for the user-chosen music folder,

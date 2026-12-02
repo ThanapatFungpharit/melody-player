@@ -173,24 +173,42 @@ const staleTemporaryAge = Duration(hours: 1);
 final _temporaryName = RegExp(
   // Current: [temporarySibling].
   r"^\.melody-tmp-[0-9a-f]{16}\.[0-9a-z]{1,8}$"
-  // The Python releases (mkstemp): `.<name>.<random>.tmp` and
-  // `.melody-import-<random>.tmp`.
-  r"|^\.(?:melody-import-|.+\.)[0-9a-z_]{8}\.tmp$",
+  // The Python releases' import copies (mkstemp).
+  r"|^\.melody-import-[0-9a-z_]{8}\.tmp$",
 );
 
+/// The Python releases' atomic state writes (mkstemp):
+/// `.<name>.<random>.tmp`. Generic enough that another program could use it,
+/// so it is only trusted in folders Melody alone writes to.
+final _legacyStateTemporaryName = RegExp(r"^\..+\.[0-9a-z_]{8}\.tmp$");
+
 /// Whether [name] is a temporary file Melody writes before a rename.
-bool isTemporaryFile(String name) => _temporaryName.hasMatch(name);
+/// [legacyStateNames] also accepts the Python releases' generic state-write
+/// names; pass it only for a folder Melody owns, never the music folder.
+bool isTemporaryFile(String name, {bool legacyStateNames = false}) =>
+    _temporaryName.hasMatch(name) ||
+    (legacyStateNames && _legacyStateTemporaryName.hasMatch(name));
 
 /// Removes temporary files ([isTemporaryFile]) that a process ending
 /// mid-write left in [directory] (not its subfolders).
 /// Nothing else is touched. Returns how many files were removed.
-Future<int> removeStaleTemporaries(String directory, {DateTime? now}) async {
+/// [ownedFolder] marks a folder only Melody writes to (its data folders),
+/// where the Python releases' generic state-write names are recognised too.
+Future<int> removeStaleTemporaries(
+  String directory, {
+  bool ownedFolder = false,
+  DateTime? now,
+}) async {
   final cutoff = (now ?? DateTime.now()).subtract(staleTemporaryAge);
   var removed = 0;
   try {
     if (!await Directory(directory).exists()) return 0;
     await for (final entity in Directory(directory).list(followLinks: false)) {
-      if (entity is! File || !isTemporaryFile(p.basename(entity.path))) {
+      if (entity is! File ||
+          !isTemporaryFile(
+            p.basename(entity.path),
+            legacyStateNames: ownedFolder,
+          )) {
         continue;
       }
       if (await _deleteIfOlder(entity, cutoff)) removed++;

@@ -207,8 +207,15 @@ class AppServices {
           // Outside the music folders: not Melody's to clean.
         }
       }
-      for (final directory in {...paths.atomicWriteFolders, ...trackFolders}) {
-        await removeStaleTemporaries(directory);
+      final owned = paths.atomicWriteFolders.toSet();
+      for (final directory in {...owned, ...trackFolders}) {
+        // Music folders are the user's too: only Melody's distinctive
+        // temporary names are removed there.
+        await removeStaleTemporaries(
+          directory,
+          ownedFolder:
+              owned.contains(directory) && !trackFolders.contains(directory),
+        );
       }
       await pruneYtDlpCache(paths.ytDlpCache);
     } on Object catch (error) {
