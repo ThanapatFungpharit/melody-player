@@ -55,6 +55,13 @@ bool isYoutubeUrl(String value) {
 
 final _playlistId = RegExp(r"^[A-Za-z0-9_-]+$");
 
+/// YouTube video IDs are 11 of these characters; anything else (such as
+/// `..` or a slash) is not one, and must never reach a file name.
+final _videoId = RegExp(r"^[A-Za-z0-9_-]{1,64}$");
+
+/// Whether [value] can be a YouTube video ID.
+bool isYoutubeVideoId(String value) => _videoId.hasMatch(value);
+
 /// The ID of the playlist [value] links to: its `list` parameter
 /// (`/playlist?list=`, or a `/watch` link played from a playlist), or a
 /// YouTube Music `/browse/VL<id>` page. Null when it names none.
@@ -96,7 +103,7 @@ String _musicWatchUrl(String videoId) =>
 String youtubeMusicTrackUrl(String url, [String mediaId = ""]) {
   if (url.isEmpty || !isHttpUrl(url)) {
     final videoId = mediaId.isNotEmpty ? mediaId : url;
-    return videoId.isNotEmpty ? _musicWatchUrl(videoId) : url;
+    return isYoutubeVideoId(videoId) ? _musicWatchUrl(videoId) : url;
   }
   final uri = _parse(url)!;
   final host = uri.host.toLowerCase();
@@ -117,7 +124,8 @@ String youtubeMusicTrackUrl(String url, [String mediaId = ""]) {
   } else {
     return url;
   }
-  return videoId.isNotEmpty ? _musicWatchUrl(videoId) : url;
+  // A link whose ID is not one stays as it is, for the caller to refuse.
+  return isYoutubeVideoId(videoId) ? _musicWatchUrl(videoId) : url;
 }
 
 /// A canonical regular YouTube watch URL for a video [mediaId].
@@ -164,7 +172,8 @@ class MediaIdentity {
         mediaId = parts[1];
       }
     }
-    if (mediaId.isNotEmpty && _isHttp(uri)) {
+    // The ID names files (download staging), so only a real video ID counts.
+    if (isYoutubeVideoId(mediaId) && _isHttp(uri)) {
       return MediaIdentity(youtubeProviderId, mediaId);
     }
     return null;

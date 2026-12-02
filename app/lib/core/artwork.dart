@@ -243,6 +243,10 @@ List<(String, Uint8List)> _id3Frames(String path, Set<String> wanted) {
     major = header[3];
     flags = header[5];
     final size = _Bytes(header, 6).syncsafe();
+    // The header can claim up to 256 MB; refuse before allocating for it.
+    if (size > file.lengthSync() - 10) {
+      throw const FormatException("Truncated ID3 tag");
+    }
     tag = _readPrefix(file, size);
     if (tag.length < size) throw const FormatException("Truncated ID3 tag");
   } finally {

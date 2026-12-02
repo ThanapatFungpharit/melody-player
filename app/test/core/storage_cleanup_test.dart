@@ -43,7 +43,7 @@ void main() {
       file(".melody-tmp-notes.mp3", age: old);
       file("Song.mp3", age: old);
 
-      expect(await removeStaleTemporaries(root.path), 4);
+      expect(await removeStaleTemporaries(root.path, ownedFolder: true), 4);
       expect(names(), [
         ".hidden.tmp",
         ".melody-tmp-fedcba9876543210.json",
@@ -51,6 +51,18 @@ void main() {
         "Song.mp3",
         "notes.tmp",
       ]);
+    });
+
+    test("a shared folder keeps names another program could use", () async {
+      const old = Duration(hours: 2);
+      file(".melody-tmp-0123456789abcdef.mp3", age: old);
+      file(".melody-import-ab3_9zq0.tmp", age: old);
+      // The Python releases' generic state-write name, which another
+      // program could also produce: kept outside Melody's own folders.
+      file(".Song.mp3.k2j4_x9a.tmp", age: old);
+
+      expect(await removeStaleTemporaries(root.path), 2);
+      expect(names(), [".Song.mp3.k2j4_x9a.tmp"]);
     });
 
     test("temporary files keep the destination's extension", () {

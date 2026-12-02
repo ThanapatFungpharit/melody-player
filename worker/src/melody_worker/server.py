@@ -222,6 +222,11 @@ class Worker:
             # Never queue cancellation behind the work it cancels.
             self._respond(session, frame["id"], self._cancel, frame)
             return
+        task = frame.get("task") if frame.get("op") == "download" else None
+        if isinstance(task, str) and task:
+            # Known from now on, so a cancel can reach it while it is queued.
+            with self._cancel_lock:
+                self._downloading.add(task)
         self._pool.submit(self._respond, session, frame["id"], self._dispatch, frame)
 
     def _emit(
@@ -246,12 +251,17 @@ class Worker:
         handler: Callable[[dict[str, Any], int], Any],
         frame: dict[str, Any],
     ) -> None:
-        if session != self._session:
-            return  # superseded while queued; nobody waits for this reply
         try:
+            if session != self._session:
+                return  # superseded while queued; nobody waits for this reply
             reply = {"id": request_id, "ok": True, "result": handler(frame, session)}
         except Exception as error:  # noqa: BLE001 - every failure is reported
             reply = {"id": request_id, "ok": False, "error": describe(error)}
+        finally:
+            # A download registered by receive() ends here on every outcome,
+            # including one refused before it ran or never run at all.
+            if frame.get("op") == "download":
+                self._forget(frame.get("task"))
         failure = self._emit(reply, session=session)
         if failure is not None and reply["ok"]:
             # The result could not be encoded (such as a NaN); the request
@@ -416,10 +426,14 @@ class Worker:
                 return {"cancelled": True}
             raise
         finally:
-            with self._cancel_lock:
-                self._cancelled.discard(task)
-                self._downloading.discard(task)
+            self._forget(task)
         return {"cancelled": False}
+
+    def _forget(self, task: object) -> None:
+        """Drop a download that has ended (or will never run)."""
+        with self._cancel_lock:
+            self._cancelled.discard(task)
+            self._downloading.discard(task)
 
     def _tag(
         self,
@@ -454,9 +468,13 @@ class Worker:
             )
 
     def _cancel(self, frame: dict[str, Any], _session: int) -> bool:
+        """Cancel a queued or running download. The app sends a download's
+        frame before any cancel for it, so a task not known here has already
+        ended, and remembering it would only leak."""
         task = _text(frame, "task")
         with self._cancel_lock:
-            self._cancelled.add(task)
+            if task in self._downloading:
+                self._cancelled.add(task)
         return True
 
     def _is_cancelled(self, task: str) -> bool:

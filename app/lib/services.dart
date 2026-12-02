@@ -17,7 +17,8 @@ import "application/thumbnails.dart";
 import "core/library/manager.dart";
 import "audio/audio_backend.dart" show audioLimiterHeadroomDb, audioMaxBoostDb;
 import "core/loudness.dart" show ffmpegExecutable, ffmpegLoudnessMeter;
-import "core/storage.dart" show existingFiles, removeStaleTemporaries;
+import "core/storage.dart"
+    show existingFiles, removeStaleTemporaries, restrictToOwner;
 import "package:melody_audio/melody_audio.dart"
     show AndroidPlatform, useNotificationArtworkDirectory;
 import "platform/paths.dart";
@@ -74,6 +75,9 @@ class AppServices {
   }) async {
     onStage?.call("Finding your music");
     final paths = await AppPaths.resolve();
+    // library.db holds the ListenBrainz token and cookies.txt the user's
+    // YouTube session: keep the whole folder from other local users.
+    await restrictToOwner(paths.dataDirectory, directory: true);
     requireSupportedDataFolder(paths);
     await removeRetiredFiles(paths);
     mergeStateDatabase(paths);
@@ -207,8 +211,15 @@ class AppServices {
           // Outside the music folders: not Melody's to clean.
         }
       }
-      for (final directory in {...paths.atomicWriteFolders, ...trackFolders}) {
-        await removeStaleTemporaries(directory);
+      final owned = paths.atomicWriteFolders.toSet();
+      for (final directory in {...owned, ...trackFolders}) {
+        // Music folders are the user's too: only Melody's distinctive
+        // temporary names are removed there.
+        await removeStaleTemporaries(
+          directory,
+          ownedFolder:
+              owned.contains(directory) && !trackFolders.contains(directory),
+        );
       }
       await pruneYtDlpCache(paths.ytDlpCache);
     } on Object catch (error) {

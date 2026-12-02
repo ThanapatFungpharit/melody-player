@@ -1495,4 +1495,34 @@ void main() {
       expect(manager.getTrack(record.trackIds.single).source, video);
     });
   });
+
+  group("a link whose video ID is not one", () {
+    // The ID names the song's staging folder; `..` would climb out of it,
+    // and a failed or cancelled download deletes that folder.
+    for (final url in [
+      "https://music.youtube.com/watch?v=../..",
+      "https://www.youtube.com/watch?v=..%2F..",
+      "https://youtu.be/..%2F..",
+    ]) {
+      test("never stages outside the staging folder: $url", () async {
+        final sentinel = File(p.join(root.path, "downloads", "keep.txt"))
+          ..createSync(recursive: true)
+          ..writeAsStringSync("user data");
+        transport.downloadFailure = "Conversion failed!";
+        final coordinator = await open();
+        try {
+          final batch = await coordinator.startUrls([url]);
+          for (final task in batch.tasks) {
+            await terminal(coordinator, task);
+          }
+        } on ArgumentError {
+          // Refused as naming no song: nothing staged at all.
+        }
+        expect(sentinel.existsSync(), isTrue);
+        for (final directory in transport.downloadDirectories) {
+          expect(p.isWithin(staging, p.normalize(directory)), isTrue);
+        }
+      });
+    }
+  });
 }

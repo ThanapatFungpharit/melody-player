@@ -538,7 +538,17 @@ class Downloader {
     final identity = MediaIdentity.fromUrl(url);
     if (identity == null) return null;
     final name = identity.key.replaceAll(":", "_");
-    return p.join(stagingDirectory, "$_stagingPrefix$name");
+    final path = p.join(stagingDirectory, "$_stagingPrefix$name");
+    // The folder is deleted with everything in it when the download ends,
+    // so it must be a direct child of the staging folder, whatever the ID.
+    if (p.basename(path) != "$_stagingPrefix$name" ||
+        !p.equals(
+          p.dirname(p.normalize(path)),
+          p.normalize(stagingDirectory),
+        )) {
+      return null;
+    }
+    return path;
   }
 
   /// Deletes staging directories that a download abandoned when its

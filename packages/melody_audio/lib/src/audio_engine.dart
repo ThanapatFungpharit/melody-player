@@ -200,6 +200,16 @@ class AudioEngine {
   AudioPlayer? _player;
   AudioPlayer? _preparingPlayer;
   Future<void>? _sessionFuture;
+  StreamSubscription<AudioInterruptionEvent>? _interruptionSubscription;
+
+  /// Another app holds the audio output (a call, say). just_audio pauses the
+  /// playing decoder and resumes it afterwards, but knows nothing of a
+  /// selection that finishes loading meanwhile, or of a decoder the engine
+  /// moves on to the next row (its pause makes just_audio forget the
+  /// interruption): those wait here, in [_heldStart], until the output comes
+  /// back.
+  bool _interrupted = false;
+  AudioPlayer? _heldStart;
   final List<StreamSubscription<dynamic>> _subscriptions = [];
   List<AudioQueueItem> _queue = const [];
   List<_NativeRow> _rows = const [];
@@ -461,6 +471,7 @@ class AudioEngine {
   /// Starts playback. A positive [position] seeks first; zero keeps the
   /// position a preparing selection was requested at.
   Future<void> play({Duration position = Duration.zero}) async {
+    _endHold();
     _playbackWanted = true;
     _retainPlayback();
     if (_preparingPlayer != null) {
@@ -472,6 +483,7 @@ class AudioEngine {
   }
 
   Future<void> resume() async {
+    _endHold();
     _playbackWanted = true;
     _retainPlayback();
     final player = _player;
@@ -481,6 +493,33 @@ class AudioEngine {
   Future<void> pause() async {
     _playbackWanted = false;
     await _player?.pause();
+  }
+
+  /// Tracks interruptions for selections that load during one. Ducking
+  /// leaves playback going, so it is not one. Only a short interruption
+  /// (Android's transient focus loss) holds a selection: after a lasting one,
+  /// such as another app's music, Android never gives the output back, and a
+  /// later Play claims it again.
+  @visibleForTesting
+  void interruption(AudioInterruptionEvent event) {
+    if (event.type == AudioInterruptionType.duck) return;
+    if (event.begin) {
+      _interrupted = event.type == AudioInterruptionType.pause;
+      if (!_interrupted) _heldStart = null;
+      return;
+    }
+    _interrupted = false;
+    final held = _heldStart;
+    _heldStart = null;
+    // Only an output given back resumes, as just_audio does for the decoder
+    // it paused; the user may also have paused or chosen another track.
+    if (event.type == AudioInterruptionType.pause &&
+        held != null &&
+        identical(held, _player) &&
+        _playbackWanted &&
+        !held.playing) {
+      _startPlaying(held);
+    }
   }
 
   Future<void> seek(Duration position) async {
@@ -787,6 +826,7 @@ class AudioEngine {
     switch (command) {
       case MediaCommand.play:
         if (player == null) return false;
+        _endHold();
         _playbackWanted = true;
         _retainPlayback();
         // A preparing selection starts itself when ready, like an app resume.
@@ -860,6 +900,9 @@ class AudioEngine {
     final future = _sessionFuture ??= () async {
       final session = await AudioSession.instance;
       await session.configure(const AudioSessionConfiguration.music());
+      _interruptionSubscription ??= session.interruptionEventStream.listen(
+        interruption,
+      );
     }();
     try {
       await future;
@@ -955,7 +998,7 @@ class AudioEngine {
       final pendingSeek = _pendingSeekPosition;
       _pendingSeekPosition = null;
       if (pendingSeek != null) await _seekCurrent(candidate, pendingSeek);
-      if (token == _loadToken && _playbackWanted) _startPlaying(candidate);
+      if (token == _loadToken && _playbackWanted) _startOrHold(candidate);
     } catch (_) {
       if (token != _loadToken) return;
       if (!identical(_player, candidate)) _restorePlaybackIntent();
@@ -1197,7 +1240,7 @@ class AudioEngine {
       final next = _playlistIndex + 1;
       if (player != _player || next >= _rows.length) return;
       await player.seek(Duration.zero, index: next);
-      if (_playbackWanted) _startPlaying(player);
+      if (_playbackWanted) _startOrHold(player);
     } catch (error) {
       _playerError(player, error);
     } finally {
@@ -1219,6 +1262,22 @@ class AudioEngine {
     _reportedErrorGeneration = _generation;
     _playbackWanted = false;
     _event(AudioFailed("Native audio playback failed: $error", _generation));
+  }
+
+  /// The user pressed Play during an interruption: that plays at once, as
+  /// just_audio's own play() does.
+  void _endHold() {
+    _interrupted = false;
+    _heldStart = null;
+  }
+
+  /// Starts [player], or holds it until a short interruption ends.
+  void _startOrHold(AudioPlayer player) {
+    if (_interrupted) {
+      _heldStart = player;
+    } else {
+      _startPlaying(player);
+    }
   }
 
   void _startPlaying(AudioPlayer player) {

@@ -173,24 +173,42 @@ const staleTemporaryAge = Duration(hours: 1);
 final _temporaryName = RegExp(
   // Current: [temporarySibling].
   r"^\.melody-tmp-[0-9a-f]{16}\.[0-9a-z]{1,8}$"
-  // The Python releases (mkstemp): `.<name>.<random>.tmp` and
-  // `.melody-import-<random>.tmp`.
-  r"|^\.(?:melody-import-|.+\.)[0-9a-z_]{8}\.tmp$",
+  // The Python releases' import copies (mkstemp).
+  r"|^\.melody-import-[0-9a-z_]{8}\.tmp$",
 );
 
+/// The Python releases' atomic state writes (mkstemp):
+/// `.<name>.<random>.tmp`. Generic enough that another program could use it,
+/// so it is only trusted in folders Melody alone writes to.
+final _legacyStateTemporaryName = RegExp(r"^\..+\.[0-9a-z_]{8}\.tmp$");
+
 /// Whether [name] is a temporary file Melody writes before a rename.
-bool isTemporaryFile(String name) => _temporaryName.hasMatch(name);
+/// [legacyStateNames] also accepts the Python releases' generic state-write
+/// names; pass it only for a folder Melody owns, never the music folder.
+bool isTemporaryFile(String name, {bool legacyStateNames = false}) =>
+    _temporaryName.hasMatch(name) ||
+    (legacyStateNames && _legacyStateTemporaryName.hasMatch(name));
 
 /// Removes temporary files ([isTemporaryFile]) that a process ending
 /// mid-write left in [directory] (not its subfolders).
 /// Nothing else is touched. Returns how many files were removed.
-Future<int> removeStaleTemporaries(String directory, {DateTime? now}) async {
+/// [ownedFolder] marks a folder only Melody writes to (its data folders),
+/// where the Python releases' generic state-write names are recognised too.
+Future<int> removeStaleTemporaries(
+  String directory, {
+  bool ownedFolder = false,
+  DateTime? now,
+}) async {
   final cutoff = (now ?? DateTime.now()).subtract(staleTemporaryAge);
   var removed = 0;
   try {
     if (!await Directory(directory).exists()) return 0;
     await for (final entity in Directory(directory).list(followLinks: false)) {
-      if (entity is! File || !isTemporaryFile(p.basename(entity.path))) {
+      if (entity is! File ||
+          !isTemporaryFile(
+            p.basename(entity.path),
+            legacyStateNames: ownedFolder,
+          )) {
         continue;
       }
       if (await _deleteIfOlder(entity, cutoff)) removed++;
@@ -283,14 +301,39 @@ Future<bool> _delete(File file) async {
   }
 }
 
+/// Makes [path] accessible to its owner only: mode 600 for a file, 700 for a
+/// [directory]. Windows has no POSIX modes (the per-user profile folder keeps
+/// data private there), and Android already gives each app private storage,
+/// so both are left alone. A failure is reported, not fatal.
+Future<void> restrictToOwner(String path, {bool directory = false}) async {
+  if (Platform.isWindows || Platform.isAndroid) return;
+  try {
+    final mode = directory ? "700" : "600";
+    final result = await Process.run("chmod", [mode, path]);
+    if (result.exitCode != 0) {
+      debugPrint("Could not restrict $path: ${result.stderr}");
+    }
+  } on ProcessException catch (error) {
+    debugPrint("Could not restrict $path: $error");
+  }
+}
+
 /// Replaces [path] only after all bytes have reached durable storage.
-Future<void> atomicWrite(String path, List<int> contents) async {
+/// [private] makes the file readable by its owner only ([restrictToOwner]).
+Future<void> atomicWrite(
+  String path,
+  List<int> contents, {
+  bool private = false,
+}) async {
   final directory = p.dirname(path);
   await Directory(directory).create(recursive: true);
   final temporary = File(temporarySibling(path));
   try {
     final handle = await temporary.open(mode: FileMode.writeOnly);
     try {
+      // Restricted while still empty, so the contents are never readable by
+      // other users, not even between the write and the rename.
+      if (private) await restrictToOwner(temporary.path);
       await handle.writeFrom(contents);
       await handle.flush();
     } finally {

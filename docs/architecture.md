@@ -73,7 +73,11 @@ committed, as Flutter's templates expect, and so are the `pubspec.lock` and
   the two reference each other; the cycle stays inside `ui/`.
 - `ui/desktop/` and `ui/mobile/` never import each other. Both use
   `ui/controllers/` and `ui/shared/`.
-- Only `worker/` talks to Python, and only `audio/` talks to the audio plugin.
+- Only `worker/` talks to Python, and only `audio/` drives the audio plugin's
+  `AudioEngine` and `SystemMediaSession`. Other code may use the plugin's value
+  types (`AudioQueueItem`, `MediaSessionState`, `MediaCommand`, ...) and
+  `AndroidPlatform`, its separate channel for Android folders, audio access,
+  and the Files app.
 - `worker/` (Python) contains no application policy. It receives yt-dlp
   options and ytmusicapi call arguments from the app, returns trimmed info
   dictionaries, JSON-safe ytmusicapi replies, and raw failure facts, and
@@ -420,7 +424,7 @@ installs upgrade in place; inside it:
 | Path | Contents | Owner |
 | --- | --- | --- |
 | `library.db` | Tracks, file references, hashes, playlists; and settings, track details, history, queue, download history, listens, the scrobble queue, small app state | `MusicManager`; `ApplicationStore` |
-| `cookies.txt` | Uploaded cookies; present means yt-dlp uses them | Settings (upload/remove) |
+| `cookies.txt` | Uploaded cookies; present means yt-dlp uses them. Mode 600, set on its temporary file before any bytes are written | Settings (upload/remove) |
 | `music-move.json` | The files of a music folder move in progress | `MusicManager` |
 | `lyrics/` | Saved lyrics, `<provider>_<id>.json` | `LyricsLibrary` |
 | `downloads/staging/` | One locked `job-*` folder per running download | `Downloader` |
@@ -432,6 +436,10 @@ installs upgrade in place; inside it:
 
 Rules that keep it predictable:
 
+- **The data folder is the user's alone.** It holds the cookie file and the
+  ListenBrainz token (in `library.db`), so every launch sets it to mode 700 on
+  Linux and macOS. Windows keeps it in the per-user profile, and Android in
+  app-private storage.
 - **Persistent, runtime, and cache data are separate.** Everything under
   `cache/` can be deleted while Melody is closed; it is rebuilt or fetched
   again. Deleting `runtime/` falls back to the bundled packages.
@@ -442,7 +450,9 @@ Rules that keep it predictable:
 - **One temporary-file convention.** Every atomic write and copy goes through
   `temporarySibling` (`.melody-tmp-<16 hex><extension>`, the extension kept
   for Android's `Music`), and `removeStaleTemporaries` recognizes exactly
-  those names (plus the Python releases' `mkstemp` names).
+  those names (plus the Python releases' `mkstemp` names: `.melody-import-*`
+  everywhere, and their generic `.<name>.<random>.tmp` state writes only in
+  Melody's own data folders, never in a music folder).
 - **Stored paths are relative where Melody owns the folder.** Library
   filenames are relative to the music folder, and are validated against traversal
   before use. Absolute paths remain only for the user-chosen music folder,
@@ -507,6 +517,10 @@ a user's `.lrc`, and imported originals are never deleted.
 A library UUID is the durable identity of a saved record. Remote identity is
 provider plus stable media ID (`MediaIdentity`); YouTube Music and YouTube
 watch, short, live, embed, and youtu.be URLs normalize to `youtube:<id>`.
+Only an ID of `[A-Za-z0-9_-]` (`isYoutubeVideoId`) is one: the ID names the
+song's staging folder, which is deleted when its download ends, so a link
+whose `v=` holds `..` or a slash names no song and is refused. The downloader
+also requires that folder to be a direct child of `downloads/staging/`.
 Titles and filenames never determine remote equality; local files use a
 content hash.
 

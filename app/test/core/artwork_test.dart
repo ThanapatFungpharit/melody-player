@@ -58,4 +58,29 @@ void main() {
     expect(await readEmbeddedArtwork(damaged.path), isEmpty);
     expect(await readEmbeddedArtwork(unknown.path), isEmpty);
   });
+
+  test("an ID3 header claiming more than the file holds is refused", () {
+    final directory = Directory.systemTemp.createTempSync("melody-artwork");
+    addTearDown(() => directory.delete(recursive: true));
+    // Version 2.4 with the largest syncsafe size (256 MB) in a 14-byte file:
+    // read as damaged, without allocating for the claimed size.
+    final file = File(p.join(directory.path, "huge.mp3"))
+      ..writeAsBytesSync([
+        ...latin1.encode("ID3"),
+        4,
+        0,
+        0,
+        0x7f,
+        0x7f,
+        0x7f,
+        0x7f,
+        1,
+        2,
+        3,
+        4,
+      ]);
+    expect(readEmbeddedArtworkSync(file.path), isEmpty);
+    expect(readEmbeddedLyricsSync(file.path), isEmpty);
+    expect(readEmbeddedTagsSync(file.path), noAudioTags);
+  });
 }
