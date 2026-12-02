@@ -301,14 +301,39 @@ Future<bool> _delete(File file) async {
   }
 }
 
+/// Makes [path] accessible to its owner only: mode 600 for a file, 700 for a
+/// [directory]. Windows has no POSIX modes (the per-user profile folder keeps
+/// data private there), and Android already gives each app private storage,
+/// so both are left alone. A failure is reported, not fatal.
+Future<void> restrictToOwner(String path, {bool directory = false}) async {
+  if (Platform.isWindows || Platform.isAndroid) return;
+  try {
+    final mode = directory ? "700" : "600";
+    final result = await Process.run("chmod", [mode, path]);
+    if (result.exitCode != 0) {
+      debugPrint("Could not restrict $path: ${result.stderr}");
+    }
+  } on ProcessException catch (error) {
+    debugPrint("Could not restrict $path: $error");
+  }
+}
+
 /// Replaces [path] only after all bytes have reached durable storage.
-Future<void> atomicWrite(String path, List<int> contents) async {
+/// [private] makes the file readable by its owner only ([restrictToOwner]).
+Future<void> atomicWrite(
+  String path,
+  List<int> contents, {
+  bool private = false,
+}) async {
   final directory = p.dirname(path);
   await Directory(directory).create(recursive: true);
   final temporary = File(temporarySibling(path));
   try {
     final handle = await temporary.open(mode: FileMode.writeOnly);
     try {
+      // Restricted while still empty, so the contents are never readable by
+      // other users, not even between the write and the rename.
+      if (private) await restrictToOwner(temporary.path);
       await handle.writeFrom(contents);
       await handle.flush();
     } finally {

@@ -17,7 +17,8 @@ import "application/thumbnails.dart";
 import "core/library/manager.dart";
 import "audio/audio_backend.dart" show audioLimiterHeadroomDb, audioMaxBoostDb;
 import "core/loudness.dart" show ffmpegExecutable, ffmpegLoudnessMeter;
-import "core/storage.dart" show existingFiles, removeStaleTemporaries;
+import "core/storage.dart"
+    show existingFiles, removeStaleTemporaries, restrictToOwner;
 import "package:melody_audio/melody_audio.dart"
     show AndroidPlatform, useNotificationArtworkDirectory;
 import "platform/paths.dart";
@@ -74,6 +75,9 @@ class AppServices {
   }) async {
     onStage?.call("Finding your music");
     final paths = await AppPaths.resolve();
+    // library.db holds the ListenBrainz token and cookies.txt the user's
+    // YouTube session: keep the whole folder from other local users.
+    await restrictToOwner(paths.dataDirectory, directory: true);
     requireSupportedDataFolder(paths);
     await removeRetiredFiles(paths);
     mergeStateDatabase(paths);

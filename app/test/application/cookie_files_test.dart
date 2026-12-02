@@ -146,5 +146,9 @@ void main() {
     final destination = p.join(root.path, "private", "cookies.txt");
     expect(await installCookieFile(file, destination), destination);
     expect(await File(destination).readAsBytes(), file.content);
+    if (!Platform.isWindows) {
+      // Owner read and write only (600).
+      expect((await File(destination).stat()).mode & 0x1ff, 0x180);
+    }
   });
 }

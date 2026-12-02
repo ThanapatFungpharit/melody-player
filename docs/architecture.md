@@ -420,7 +420,7 @@ installs upgrade in place; inside it:
 | Path | Contents | Owner |
 | --- | --- | --- |
 | `library.db` | Tracks, file references, hashes, playlists; and settings, track details, history, queue, download history, listens, the scrobble queue, small app state | `MusicManager`; `ApplicationStore` |
-| `cookies.txt` | Uploaded cookies; present means yt-dlp uses them | Settings (upload/remove) |
+| `cookies.txt` | Uploaded cookies; present means yt-dlp uses them. Mode 600, set on its temporary file before any bytes are written | Settings (upload/remove) |
 | `music-move.json` | The files of a music folder move in progress | `MusicManager` |
 | `lyrics/` | Saved lyrics, `<provider>_<id>.json` | `LyricsLibrary` |
 | `downloads/staging/` | One locked `job-*` folder per running download | `Downloader` |
@@ -432,6 +432,10 @@ installs upgrade in place; inside it:
 
 Rules that keep it predictable:
 
+- **The data folder is the user's alone.** It holds the cookie file and the
+  ListenBrainz token (in `library.db`), so every launch sets it to mode 700 on
+  Linux and macOS. Windows keeps it in the per-user profile, and Android in
+  app-private storage.
 - **Persistent, runtime, and cache data are separate.** Everything under
   `cache/` can be deleted while Melody is closed; it is rebuilt or fetched
   again. Deleting `runtime/` falls back to the bundled packages.

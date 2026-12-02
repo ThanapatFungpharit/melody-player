@@ -1,5 +1,4 @@
 import "dart:convert";
-import "dart:io";
 
 import "../core/storage.dart";
 
@@ -117,13 +116,6 @@ Future<String> installCookieFile(
   ValidatedCookieFile cookieFile,
   String destination,
 ) async {
-  await atomicWrite(destination, cookieFile.content);
-  if (!Platform.isWindows) {
-    try {
-      await Process.run("chmod", ["600", destination]);
-    } on ProcessException {
-      // Some Android-backed filesystems do not expose POSIX permissions.
-    }
-  }
+  await atomicWrite(destination, cookieFile.content, private: true);
   return destination;
 }
