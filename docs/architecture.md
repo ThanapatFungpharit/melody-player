@@ -507,6 +507,10 @@ a user's `.lrc`, and imported originals are never deleted.
 A library UUID is the durable identity of a saved record. Remote identity is
 provider plus stable media ID (`MediaIdentity`); YouTube Music and YouTube
 watch, short, live, embed, and youtu.be URLs normalize to `youtube:<id>`.
+Only an ID of `[A-Za-z0-9_-]` (`isYoutubeVideoId`) is one: the ID names the
+song's staging folder, which is deleted when its download ends, so a link
+whose `v=` holds `..` or a slash names no song and is refused. The downloader
+also requires that folder to be a direct child of `downloads/staging/`.
 Titles and filenames never determine remote equality; local files use a
 content hash.
 

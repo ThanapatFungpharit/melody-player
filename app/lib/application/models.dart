@@ -398,7 +398,7 @@ class SearchResult {
 
   MediaIdentity? get identity =>
       MediaIdentity.fromUrl(url) ??
-      (id.isNotEmpty ? MediaIdentity(providerId, id) : null);
+      (isYoutubeVideoId(id) ? MediaIdentity(providerId, id) : null);
 }
 
 class DownloadRecord {

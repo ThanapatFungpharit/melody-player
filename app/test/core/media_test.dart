@@ -145,6 +145,25 @@ void main() {
       expect(MediaIdentity.fromUrl("https://www.youtube.com/a/b/c"), isNull);
     });
 
+    test("rejects IDs that are not video IDs, such as path traversal", () {
+      for (final url in [
+        "https://www.youtube.com/watch?v=..",
+        "https://www.youtube.com/watch?v=../..",
+        "https://music.youtube.com/watch?v=..%2F..",
+        "https://www.youtube.com/watch?v=a%5Cb",
+        "https://www.youtube.com/watch?v=a%00b",
+        "https://youtu.be/..%2F..",
+        "https://www.youtube.com/shorts/..",
+        "https://www.youtube.com/watch?v=${"a" * 65}",
+      ]) {
+        expect(MediaIdentity.fromUrl(url), isNull, reason: url);
+        // Canonicalising leaves such a link as it is, for the caller to refuse.
+        expect(youtubeMusicTrackUrl(url), url, reason: url);
+      }
+      expect(youtubeMusicTrackUrl("", "../.."), "");
+      expect(isYoutubeVideoId("dQw4w9WgXcQ"), isTrue);
+    });
+
     test("compares by provider and media ID", () {
       const a = MediaIdentity("youtube", "abc");
       expect(a, const MediaIdentity("youtube", "abc"));
@@ -193,8 +212,8 @@ void main() {
       "youtube:abc",
     );
     expect(
-      sourceKey("https://music.youtube.com/watch?v=a%20b"),
-      MediaIdentity.fromUrl("https://music.youtube.com/watch?v=a%20b")!.key,
+      sourceKey("https://music.youtube.com/watch?v=a-b_c&si=share"),
+      MediaIdentity.fromUrl("https://music.youtube.com/watch?v=a-b_c")!.key,
     );
   });
 
