@@ -56,7 +56,7 @@ class ResolvedArchive:
 
 ARCHIVES: dict[tuple[str, str], Archive] = {
     ("windows", "x86_64"): Archive(
-        "ffmpeg-n9.0-latest-win64-gpl-9.0.zip",
+        "ffmpeg-master-latest-win64-gpl-shared.zip",
         None,
         release_root=BTBN_RELEASE_ROOT,
         version="latest",
