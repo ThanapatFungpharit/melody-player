@@ -51,6 +51,13 @@ class MediaBinaryFetcherTests(unittest.TestCase):
             list(ARCHIVES),
         )
 
+    def test_windows_bundles_are_static_builds(self) -> None:
+        # Only ffmpeg.exe and ffprobe.exe are extracted and shipped, so a
+        # "-shared" build would leave them without the DLLs they load.
+        for (platform_name, _), archive in ARCHIVES.items():
+            if platform_name == "windows":
+                self.assertNotIn("-shared", archive.filename)
+
     def test_windows_release_resolves_provider_digest(self) -> None:
         archive = ARCHIVES[("windows", "x86_64")]
         with mock.patch(

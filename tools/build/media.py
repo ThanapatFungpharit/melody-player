@@ -55,8 +55,12 @@ class ResolvedArchive:
 
 
 ARCHIVES: dict[tuple[str, str], Archive] = {
+    # The static builds: Melody bundles only ffmpeg.exe and ffprobe.exe, and
+    # a "-shared" build's programs cannot start without the DLLs beside them.
+    # The master names stay the same from one rolling release to the next,
+    # where a release branch's (n9.0, n8.1) leave once BtbN stops building it.
     ("windows", "x86_64"): Archive(
-        "ffmpeg-master-latest-win64-gpl-shared.zip",
+        "ffmpeg-master-latest-win64-gpl.zip",
         None,
         release_root=BTBN_RELEASE_ROOT,
         version="latest",
@@ -64,7 +68,7 @@ ARCHIVES: dict[tuple[str, str], Archive] = {
         repository="BtbN/FFmpeg-Builds",
     ),
     ("windows", "arm64"): Archive(
-        "ffmpeg-n9.0-latest-winarm64-gpl-9.0.zip",
+        "ffmpeg-master-latest-winarm64-gpl.zip",
         None,
         release_root=BTBN_RELEASE_ROOT,
         version="latest",
