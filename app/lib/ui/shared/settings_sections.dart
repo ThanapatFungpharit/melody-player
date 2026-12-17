@@ -3,6 +3,7 @@ import "dart:io";
 import "package:flutter/material.dart";
 
 import "../app_state.dart";
+import "../../application/autoplay.dart";
 import "../../application/models.dart";
 import "../../application/package_runtime.dart";
 import "../../core/media.dart";
@@ -849,6 +850,21 @@ SettingsSection youtubeSettings(BuildContext context, MelodyApp app) {
           context,
           Icons.info_outline_rounded,
           _note(context, _regularYoutubeLimits),
+        ),
+        _sectionDivider,
+        _label(context, "AUTOPLAY"),
+        SwitchListTile(
+          value: current.autoplaySuggestions,
+          onChanged: (value) =>
+              controls.update((next) => next.autoplaySuggestions = value),
+          title: const Text("Keep playing suggested songs"),
+          subtitle: Text(
+            "When the queue ends, play songs like the ones you just heard, "
+            "from ${current.musicSource.label}. Melody keeps up to "
+            "${AutoplayController.cachedSuggestionLimit} of them and removes "
+            "older ones unless you favorite them or add them to a playlist.",
+          ),
+          contentPadding: EdgeInsets.zero,
         ),
         _sectionDivider,
         _group([

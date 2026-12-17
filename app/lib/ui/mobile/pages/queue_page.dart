@@ -145,7 +145,7 @@ class _MobileQueueState extends State<MobileQueue> {
               app: app,
               title: track.displayTitle,
               credit:
-                  "${queueItemStatus(queue, index)} · ${details.uploader.isEmpty ? "Queued track" : details.uploader}",
+                  "${queueItemStatus(queue, index, suggested: app.autoplay.isSuggestion(trackId))} · ${details.uploader.isEmpty ? "Queued track" : details.uploader}",
               artwork: app.services.library.artwork(trackId),
               selected: index == queue.currentIndex,
               favorite: details.favorite,
