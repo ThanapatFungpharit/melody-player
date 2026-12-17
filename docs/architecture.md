@@ -194,6 +194,7 @@ them to the playback controller.
 | Lyrics embedded in downloaded audio | The media file, written in staging before artwork verification and hashing | MP3 gets a `USLT` frame from `core/id3_lyrics.dart` (FFmpeg can only write a non-standard `TXXX`); other formats get FFmpeg's tag through the worker |
 | Lyrics written into older library audio (desktop) | `LyricsEmbedder`, when asked in **Settings → Maintenance** | Written into a `.melody-tmp-*` copy, swapped in under the library mutation lock, then rehashed; a playing file or one that cannot take lyrics is left as it is and counted in the result; Loudness is measured again for a rewritten file |
 | Listens (plays that counted) | `ListeningTracker` (`application/listening.dart`) decides; `ApplicationStore` stores them in the `listens` table | The tracker only reads `PlaybackController` state; statistics are read by `loadListeningStats` on a read-only connection in a background isolate |
+| Smart playlists (name and rules) | `SmartPlaylists` (`application/smart_playlists.dart`), in the `smart_playlists` state row | Tracks are never stored: they are chosen from the library, track details and recent listens each time the list is shown, so a smart playlist cannot be reordered or edited track by track |
 | Listens waiting for ListenBrainz, its token | `Scrobbler` (`application/scrobbling.dart`), in the `scrobble_queue` table and the `scrobbling` state row | Receives finished listens only; nothing in playback waits for it |
 | Equalizer, track and album gain offsets | `AudioAdjustments` (`application/audio_adjustments.dart`): `equalizer` and `album_gains` state rows, a track's `gain_db` in its details | `PlaybackController` folds offsets and equalizer headroom into each row's gain; `AudioEngine.setEqualizer` applies the curve (Android) |
 | Loudness measurements and normalization gains | `LoudnessNormalizer` (`application/loudness.dart`), cached in `cache/loudness.json` by track ID with the file's size and modification time | FFmpeg's `ebur128` filter measures integrated loudness and true peak (`core/loudness.dart`), one file at a time in its own process, from 10 seconds after launch, for new tracks, and for what plays next; a file whose size or time changed is hashed first (its audio packets, with FFmpeg's `streamhash`, no decoding), so a rewrite of only tags, lyrics, or cover art keeps its measurement and only new audio is measured again; a corrupted or unsupported one is recorded so it is not retried until it changes; each `AudioQueueItem` carries its gain, which the engine multiplies with the volume |
@@ -693,6 +694,10 @@ work stays out of builds and event handlers:
   its own, and only while a view shows them. Recording a listen and the
   scrobble queue's reads are small single-row or `LIMIT 50` statements on the
   store's connection.
+- Smart playlists count recent plays with one grouped query per look-back
+  window, run by `loadRecentPlayCounts` in a background isolate on a read-only
+  connection, after each new listen and when a smart playlist opens. Choosing
+  the tracks themselves is an in-memory pass over the library.
 - Launch cleanup of cached artwork and saved lyrics runs in a background
   isolate, since it lists the folders and parses a URL for every library track.
 - The background pass that reads covers and tags opens a few files at a time in

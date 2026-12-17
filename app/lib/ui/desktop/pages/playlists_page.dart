@@ -62,6 +62,11 @@ class PlaylistsPage extends StatelessWidget {
                   label: const Text("Import playlist"),
                 ),
               ),
+              OutlinedButton.icon(
+                onPressed: () => showSmartPlaylistDialog(context, app),
+                icon: const Icon(Icons.auto_awesome_rounded, size: 20),
+                label: const Text("Smart playlist"),
+              ),
               PrimaryButton(
                 "New playlist",
                 Icons.add_rounded,
@@ -123,6 +128,8 @@ class _PlaylistDetail extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final favorites = PlaylistsController.isFavorites(playlist.id);
+    final smartPlaylist = app.playlists.smartPlaylist(playlist.id);
+    final smart = smartPlaylist != null;
     final tracks = app.playlists.tracks(playlist.id);
     final query = app.playlists.trackQuery;
     final filtering = query.trim().isNotEmpty;
@@ -188,7 +195,10 @@ class _PlaylistDetail extends StatelessWidget {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         spacing: 8,
                         children: [
-                          Text("PLAYLIST", style: context.text.labelSmall),
+                          Text(
+                            smart ? "SMART PLAYLIST" : "PLAYLIST",
+                            style: context.text.labelSmall,
+                          ),
                           Text(
                             playlist.name,
                             maxLines: 2,
@@ -199,6 +209,9 @@ class _PlaylistDetail extends StatelessWidget {
                             favorites
                                 ? "${plural(tracks.length, "track")} · "
                                       "Follows the tracks you favorite"
+                                : smart
+                                ? "${plural(tracks.length, "track")} · "
+                                      "${smartPlaylist.rules.describe()}"
                                 : plural(tracks.length, "track"),
                             style: context.text.bodyMedium!.copyWith(
                               color: scheme.onSurfaceVariant,
@@ -241,7 +254,17 @@ class _PlaylistDetail extends StatelessWidget {
             ),
             ActionMenu(() => playlistActions(context, app, playlist)),
             const Spacer(),
-            if (!favorites)
+            if (smart)
+              OutlinedButton.icon(
+                onPressed: () => showSmartPlaylistDialog(
+                  context,
+                  app,
+                  existing: smartPlaylist,
+                ),
+                icon: const Icon(Icons.tune_rounded, size: 20),
+                label: const Text("Edit rules"),
+              )
+            else if (!favorites)
               OutlinedButton.icon(
                 onPressed: () =>
                     showBulkAddTracksDialog(context, app, playlist),
@@ -277,6 +300,12 @@ class _PlaylistDetail extends StatelessWidget {
                         Icons.favorite_border_rounded,
                         "Favorite a track and it appears here.",
                       )
+                    : smart
+                    ? const EmptyState(
+                        Icons.auto_awesome_rounded,
+                        "No tracks match these rules yet. They fill in as "
+                        "you listen, or edit the rules.",
+                      )
                     : const EmptyState(
                         Icons.playlist_add_rounded,
                         "This playlist is empty. Add tracks from Search or Library.",
@@ -311,27 +340,30 @@ class _PlaylistDetail extends StatelessWidget {
                       key: ValueKey("${playlist.id}:$position:${track.id}"),
                       app: app,
                       number: position + 1,
-                      leading: ReorderableDragStartListener(
-                        index: index,
-                        enabled: !filtering,
-                        child: MouseRegion(
-                          cursor: filtering
-                              ? MouseCursor.defer
-                              : SystemMouseCursors.grab,
-                          child: Tooltip(
-                            message: "Drag to reorder",
-                            child: SizedBox(
-                              width: 28,
-                              height: 40,
-                              child: Icon(
-                                Icons.drag_indicator_rounded,
-                                size: 18,
-                                color: scheme.outline,
+                      // A smart playlist's order is its rules'.
+                      leading: smart
+                          ? const SizedBox(width: 28, height: 40)
+                          : ReorderableDragStartListener(
+                              index: index,
+                              enabled: !filtering,
+                              child: MouseRegion(
+                                cursor: filtering
+                                    ? MouseCursor.defer
+                                    : SystemMouseCursors.grab,
+                                child: Tooltip(
+                                  message: "Drag to reorder",
+                                  child: SizedBox(
+                                    width: 28,
+                                    height: 40,
+                                    child: Icon(
+                                      Icons.drag_indicator_rounded,
+                                      size: 18,
+                                      color: scheme.outline,
+                                    ),
+                                  ),
+                                ),
                               ),
                             ),
-                          ),
-                        ),
-                      ),
                       title: track.displayTitle,
                       subtitle: info.credit,
                       artwork: app.services.library.artwork(track.id),
