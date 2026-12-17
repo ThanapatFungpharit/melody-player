@@ -25,6 +25,10 @@ abstract class TrackPlayerBackend {
   void resume();
   void seek(int positionMs);
   void setVolume(double value);
+
+  /// How long the playing track fades into the next one; zero keeps the
+  /// gapless handoff (`AudioEngine.setCrossfade`).
+  void setCrossfade(Duration length);
   void cancelLoad();
   void discardSource();
 }
@@ -303,6 +307,12 @@ class NativeAudioBackend implements TrackPlayerBackend {
   void setVolume(double value) {
     final gain = value.clamp(0.0, 1.0);
     _engine.setVolume(useDeviceVolume ? (gain > 0 ? 1.0 : 0.0) : gain);
+  }
+
+  @override
+  void setCrossfade(Duration length) {
+    if (_closing) return;
+    _engine.setCrossfade(length);
   }
 
   @override

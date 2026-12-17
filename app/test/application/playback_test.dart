@@ -1,4 +1,5 @@
 import "../support/temp.dart";
+
 import "dart:async";
 import "dart:io";
 import "dart:math";
@@ -28,6 +29,7 @@ class FakeBackend implements TrackPlayerBackend {
   final List<(List<AudioQueueItem>, int, RepeatMode)> queueUpdates = [];
   int cancelledLoads = 0;
   int discardedSources = 0;
+  Duration crossfade = Duration.zero;
 
   @override
   void play([int positionMs = 0]) => playedAt.add(positionMs);
@@ -62,6 +64,9 @@ class FakeBackend implements TrackPlayerBackend {
     int currentIndex, {
     required RepeatMode repeat,
   }) => queueUpdates.add((items, currentIndex, repeat));
+
+  @override
+  void setCrossfade(Duration length) => crossfade = length;
 
   @override
   void cancelLoad() => cancelledLoads++;
@@ -761,6 +766,43 @@ void main() {
     },
   );
 
+  group("crossfade", () {
+    test("is off unless the saved settings turn it on", () async {
+      controller();
+      expect(backend.crossfade, Duration.zero);
+
+      store.saveSettings(store.settings..crossfadeSeconds = 8);
+      final playback = controller();
+      expect(playback.crossfadeSeconds, 8);
+      expect(backend.crossfade, const Duration(seconds: 8));
+    });
+
+    test("a changed setting reaches the engine", () async {
+      final playback = controller()..setCrossfadeSeconds(4);
+      expect(backend.crossfade, const Duration(seconds: 4));
+      playback.applySettings(store.settings..crossfadeSeconds = 10);
+      expect(backend.crossfade, const Duration(seconds: 10));
+      playback.setCrossfadeSeconds(0);
+      expect(backend.crossfade, Duration.zero);
+      expect(playback.crossfading, isFalse);
+    });
+
+    test("a hold keeps the handoff gapless until it is released", () async {
+      final playback = controller()..setCrossfadeSeconds(6);
+      playback.holdCrossfade(true);
+      expect(backend.crossfade, Duration.zero);
+      expect(playback.crossfading, isFalse);
+
+      // The setting can change while held; the hold still wins.
+      playback.setCrossfadeSeconds(2);
+      expect(backend.crossfade, Duration.zero);
+
+      playback.holdCrossfade(false);
+      expect(backend.crossfade, const Duration(seconds: 2));
+      expect(playback.crossfading, isTrue);
+    });
+  });
+
   group("sleep timer", () {
     late List<(Duration, void Function())> timers;
     late DateTime now;
@@ -817,6 +859,46 @@ void main() {
       expect(playback.currentTrackId, ids[0]);
       expect(timer.active, isFalse);
       timer.close();
+    });
+
+    test("end of track holds crossfade until it pauses", () async {
+      final ids = await tracks(["one.mp3", "two.mp3"]);
+      final playback = controller()
+        ..setCrossfadeSeconds(6)
+        ..playTracks(ids)
+        ..onLoaded()
+        ..onDuration(200000)
+        ..onPosition(50000);
+      final timer = sleepTimer(playback)..stopAtEndOfTrack();
+      expect(backend.crossfade, Duration.zero);
+
+      timers.last.$2();
+      expect(playback.playing, isFalse);
+      expect(backend.crossfade, const Duration(seconds: 6));
+      timer.close();
+    });
+
+    test("cancelling end of track or switching to a timed timer lets "
+        "crossfade back", () async {
+      final ids = await tracks(["one.mp3", "two.mp3"]);
+      final playback = controller()
+        ..setCrossfadeSeconds(6)
+        ..playTracks(ids)
+        ..onLoaded()
+        ..onDuration(200000);
+      final timer = sleepTimer(playback)..stopAtEndOfTrack();
+      expect(backend.crossfade, Duration.zero);
+      timer.cancel();
+      expect(backend.crossfade, const Duration(seconds: 6));
+
+      timer.stopAtEndOfTrack();
+      expect(backend.crossfade, Duration.zero);
+      timer.start(const Duration(minutes: 15));
+      expect(backend.crossfade, const Duration(seconds: 6));
+
+      timer.stopAtEndOfTrack();
+      timer.close();
+      expect(backend.crossfade, const Duration(seconds: 6));
     });
 
     test("end of track turns off when playback stops", () async {
