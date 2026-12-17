@@ -68,6 +68,14 @@ readings have not been checked on those systems yet.
   to those buttons; favorite has no counterpart, and the Android shortcut
   setting is disabled.
 
+### macOS
+
+- The app runs outside the App Sandbox, as most apps downloaded directly do,
+  so it can reach the network, the music folder, and its bundled FFmpeg. Its
+  data is in `~/Library/Application Support/MelodyPlayer` and music in
+  `~/Music/Melody`. `melody-build` signs the app ad hoc after adding FFmpeg;
+  it has no Developer ID signature, so Gatekeeper asks before the first launch.
+
 ### Android
 
 - Android 11 or newer is required.

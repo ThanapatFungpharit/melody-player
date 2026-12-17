@@ -3,6 +3,7 @@ from __future__ import annotations
 import ast
 import fnmatch
 import json
+import plistlib
 import re
 import subprocess
 import tempfile
@@ -12,6 +13,7 @@ from unittest import mock
 
 from tools.build.app import (
     ANDROID_EXTRACT_PACKAGES,
+    MACOS_ENTITLEMENTS,
     PACKAGE_RETRY_DELAYS,
     collect,
     discard_incomplete_macos_runtime,
@@ -213,6 +215,72 @@ class CollectTests(unittest.TestCase):
                     self.assertEqual(
                         (output / "melody").read_text(encoding="utf-8"), architecture
                     )
+
+    def test_macos_app_is_signed_after_ffmpeg_is_added(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            bundle = (
+                root / "app" / "build" / "macos" / "Build" / "Products" / "Release"
+            ) / "melody.app"
+            (bundle / "Contents" / "MacOS").mkdir(parents=True)
+            media = root / "media" / "macos" / "arm64"
+            media.mkdir(parents=True)
+            for program in ("ffmpeg", "ffprobe"):
+                (media / program).write_bytes(program.encode())
+            commands: list[list[str]] = []
+
+            def record(command: list[str], **_: object) -> int:
+                # Signing must see FFmpeg already in place.
+                self.assertTrue(
+                    (bundle / "Contents" / "Resources" / "ffmpeg" / "ffprobe").exists()
+                )
+                commands.append(list(command))
+                return 0
+
+            with (
+                mock.patch("tools.build.app.ROOT", root),
+                mock.patch("tools.build.app.APP", root / "app"),
+                mock.patch("tools.build.app.MEDIA", root / "media"),
+                mock.patch("tools.build.app.executable", return_value="codesign"),
+                mock.patch("tools.build.app.run", side_effect=record),
+            ):
+                output = collect("macos", "1.0.0", "arm64")
+
+            resources = bundle / "Contents" / "Resources" / "ffmpeg"
+            self.assertEqual(
+                [command[-1] for command in commands],
+                [
+                    str(resources / "ffmpeg"),
+                    str(resources / "ffprobe"),
+                    str(bundle),
+                    str(bundle),
+                ],
+            )
+            self.assertIn(str(MACOS_ENTITLEMENTS), commands[2])
+            self.assertIn("--verify", commands[3])
+            self.assertTrue(
+                (output / "melody.app" / "Contents" / "Resources" / "ffmpeg").is_dir()
+            )
+
+
+class MacosEntitlementsTests(unittest.TestCase):
+    def test_release_build_runs_outside_the_app_sandbox(self) -> None:
+        # A sandboxed build without network and file entitlements can't
+        # search, download, or reach ~/Music, and its data would be hidden in
+        # ~/Library/Containers.
+        for name in ("Release.entitlements", "DebugProfile.entitlements"):
+            with self.subTest(name=name):
+                path = APP / "macos" / "Runner" / name
+                entitlements = plistlib.loads(path.read_bytes())
+                self.assertNotIn("com.apple.security.app-sandbox", entitlements)
+
+    def test_xcode_release_uses_the_entitlements_the_build_signs_with(self) -> None:
+        project = (APP / "macos" / "Runner.xcodeproj" / "project.pbxproj").read_text(
+            "utf-8"
+        )
+        self.assertIn(
+            f"CODE_SIGN_ENTITLEMENTS = Runner/{MACOS_ENTITLEMENTS.name};", project
+        )
 
 
 if __name__ == "__main__":
