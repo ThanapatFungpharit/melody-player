@@ -63,6 +63,10 @@ ANDROID_TARGET_PLATFORMS = {
 # package's .dist-info. Keep in step with the worker's non-zip-safe
 # RuntimePackage entries (worker/src/melody_worker/updater/packages.py).
 ANDROID_EXTRACT_PACKAGES = ("ytmusicapi*",)
+# Melody is distributed outside the App Store, so it runs without the App
+# Sandbox: it needs the network, the user's music folders, and to start the
+# bundled FFmpeg. Kept in step with the Xcode project's Release configuration.
+MACOS_ENTITLEMENTS = APP / "macos" / "Runner" / "Release.entitlements"
 SIGNING_VARIABLES = (
     "MELODY_ANDROID_KEY_STORE",
     "MELODY_ANDROID_KEY_STORE_PASSWORD",
@@ -261,6 +265,25 @@ def android_signing(
     yield {}
 
 
+def sign_macos_app(bundle: Path, programs: list[Path]) -> None:
+    """Sign the bundled FFmpeg programs, seal ``bundle`` again, and verify it.
+
+    Xcode signs ``melody.app`` before FFmpeg is copied into its resources, and
+    any file added to a signed bundle breaks its seal, which macOS reports as a
+    damaged app once the download is quarantined. The signature stays ad hoc,
+    as Xcode's is.
+    """
+    codesign = executable("codesign")
+    sign = [codesign, "--force", "--sign", "-", "--timestamp=none"]
+    for program in programs:
+        run([*sign, str(program)], cwd=ROOT)
+    run([*sign, "--entitlements", str(MACOS_ENTITLEMENTS), str(bundle)], cwd=ROOT)
+    run(
+        [codesign, "--verify", "--deep", "--strict", "--verbose=2", str(bundle)],
+        cwd=ROOT,
+    )
+
+
 def collect(target: str, version: str, architecture: str) -> Path:
     """Copy the build output to build/<target> with a predictable layout."""
     output = ROOT / "build" / target
@@ -277,8 +300,11 @@ def collect(target: str, version: str, architecture: str) -> Path:
         bundle = build / "macos" / "Build" / "Products" / "Release" / "melody.app"
         resources = bundle / "Contents" / "Resources" / "ffmpeg"
         resources.mkdir(parents=True, exist_ok=True)
+        programs = []
         for program in ("ffmpeg", "ffprobe"):
             shutil.copy2(MEDIA / "macos" / architecture / program, resources / program)
+            programs.append(resources / program)
+        sign_macos_app(bundle, programs)
         output.mkdir(parents=True)
         shutil.copytree(bundle, output / "melody.app", symlinks=True)
     elif target == "apk":
