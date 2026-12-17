@@ -747,6 +747,15 @@ class LibraryService {
     );
   }
 
+  /// [tracks] as a portable M3U8 playlist named [name], in their order; see
+  /// [exportPlaylistM3u8]. For playlists Melody works out, such as smart
+  /// playlists.
+  List<int> exportTracksM3u8(
+    String name,
+    List<Track> tracks, {
+    String? directory,
+  }) => _m3u8(name, tracks, directory);
+
   /// The links that share [tracks], in order. A track imported from a file has
   /// none.
   static List<String> linksOf(Iterable<Track> tracks) => [

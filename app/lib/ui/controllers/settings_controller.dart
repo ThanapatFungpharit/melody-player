@@ -105,6 +105,7 @@ class SettingsController extends ChangeNotifier {
       enabled: settings.normalizeLoudness,
       targetLufs: settings.loudnessTarget.toDouble(),
     );
+    app.playback.setCrossfadeSeconds(settings.crossfadeSeconds);
     if (settings.notificationActionPair != old.notificationActionPair) {
       app.syncSystemMedia(refreshMetadata: false);
     }
@@ -113,6 +114,9 @@ class SettingsController extends ChangeNotifier {
     if (settings.musicSource != old.musicSource) {
       app.search.sourceChanged();
       app.home.sourceChanged();
+    }
+    if (settings.autoplaySuggestions != old.autoplaySuggestions) {
+      app.autoplay.settingsChanged();
     }
   }
 

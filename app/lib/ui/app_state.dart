@@ -7,8 +7,10 @@ import "package:melody_audio/melody_audio.dart";
 import "../application/audio_adjustments.dart";
 import "../application/download_report.dart";
 import "../application/listening.dart";
+import "../application/smart_playlists.dart";
 import "../application/lyrics.dart";
 import "../application/models.dart";
+import "../application/autoplay.dart";
 import "../application/playback.dart";
 import "../application/power.dart";
 import "../application/scrobbling.dart";
@@ -98,6 +100,19 @@ class MelodyApp {
       ..onMediaAction = _mediaAction;
     _playbackSubscription = playback.changes.listen(_playbackChanged);
     sleepTimer = SleepTimer(playback)..onChanged = sleepTimerState.emit;
+    autoplay = AutoplayController(
+      playback: playback,
+      manager: services.manager,
+      store: services.store,
+      fetchSuggestions: services.catalog.recommendations,
+      requestDownload: services.downloads.request,
+      findAvailableTrack: services.downloads.availableTrack,
+      deleteTrack: services.library.deleteTrack,
+      isKept: _isSaved,
+      isEnabled: () => settings.autoplaySuggestions,
+      onMessage: showMessage,
+      onLibraryChanged: touchLibrary,
+    );
     // Both only watch playback: a listen is counted from what the controller
     // reports, and scrobbling sees nothing but finished listens.
     listening = ListeningTracker.forPlayback(
@@ -107,10 +122,14 @@ class MelodyApp {
       services.store,
     );
     scrobbler = Scrobbler(services.store, ListenBrainzClient());
+    smartPlaylists = SmartPlaylists(services.store, services.manager);
     _listenSubscription = listening.listens.listen((listen) {
       scrobbler.add(listen);
       statistics.listened();
+      // Smart playlists that count recent plays take in the new listen.
+      unawaited(smartPlaylists.refreshRecentPlays());
     });
+    unawaited(smartPlaylists.refreshRecentPlays());
     unawaited(scrobbler.sendPending());
     services.downloads.onRecord = _downloadChanged;
     home = HomeController(this);
@@ -147,6 +166,12 @@ class MelodyApp {
     );
     services.downloads.addListener(_reportActiveDownloads);
     unawaited(run(services.downloads.resumeInterrupted));
+    // Songs autoplay cached last time, beyond what it keeps, go once the
+    // first view has settled.
+    Timer(
+      const Duration(seconds: 5),
+      () => unawaited(autoplay.evictOverflow()),
+    );
     _applyPower();
     this.powerSaver.saving.addListener(_applyPower);
     unawaited(this.powerSaver.start());
@@ -238,6 +263,7 @@ class MelodyApp {
   late final NativeAudioBackend backend;
   late final PlaybackController playback;
   late final SleepTimer sleepTimer;
+  late final AutoplayController autoplay;
   late final HomeController home;
   late final MusicSearchController search;
   late final LibraryController library;
@@ -247,6 +273,9 @@ class MelodyApp {
   late final AudioAdjustments adjustments;
   late final ListeningTracker listening;
   late final Scrobbler scrobbler;
+
+  /// Playlists that fill themselves from rules; listed beside the others.
+  late final SmartPlaylists smartPlaylists;
   late final StreamSubscription<Listen> _listenSubscription;
   late final StreamSubscription<PlaybackChange> _playbackSubscription;
   Timer? _loudnessStart;
@@ -613,9 +642,11 @@ class MelodyApp {
       // Playing or importing a song already tells the user how it went.
       final reported =
           pendingDownloadActions.containsKey(record.id) ||
-          playlists.ownsDownload(record.id);
+          playlists.ownsDownload(record.id) ||
+          autoplay.ownsDownload(record.id);
       if (!reported) _downloadReporter.add(record);
       _finishPendingDownloadAction(record);
+      autoplay.downloadChanged(record);
       touchLibrary();
       playlists.notifyDownloadChanged();
       _reportDownloads();
@@ -665,6 +696,13 @@ class MelodyApp {
       showError("Couldn’t finish the requested action for ${record.title}.");
     }
   }
+
+  /// Whether the listener keeps [trackId]: a favorite, or in a playlist.
+  bool _isSaved(String trackId) =>
+      services.library.details(trackId).favorite ||
+      services.manager.listPlaylists().any(
+        (playlist) => playlist.trackIds.contains(trackId),
+      );
 
   /// Applies a queue, playlist, favorite, or play action to library tracks.
   void applyTrackAction(
@@ -744,9 +782,11 @@ class MelodyApp {
     _closed = true;
     playlists.abandonImport();
     sleepTimer.close();
+    autoplay.close();
     unawaited(_listenSubscription.cancel());
     unawaited(listening.close());
     scrobbler.dispose();
+    smartPlaylists.dispose();
     statistics.dispose();
     backend.close();
     playback.close();
