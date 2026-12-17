@@ -261,6 +261,21 @@ def android_signing(
     yield {}
 
 
+def verify_macos_signature(bundle: Path) -> None:
+    """Fail the build unless ``bundle``'s signature covers everything in it."""
+    run(
+        [
+            executable("codesign"),
+            "--verify",
+            "--deep",
+            "--strict",
+            "--verbose=2",
+            str(bundle),
+        ],
+        cwd=ROOT,
+    )
+
+
 def collect(target: str, version: str, architecture: str) -> Path:
     """Copy the build output to build/<target> with a predictable layout."""
     output = ROOT / "build" / target
@@ -279,6 +294,7 @@ def collect(target: str, version: str, architecture: str) -> Path:
         resources.mkdir(parents=True, exist_ok=True)
         for program in ("ffmpeg", "ffprobe"):
             shutil.copy2(MEDIA / "macos" / architecture / program, resources / program)
+        verify_macos_signature(bundle)
         output.mkdir(parents=True)
         shutil.copytree(bundle, output / "melody.app", symlinks=True)
     elif target == "apk":
