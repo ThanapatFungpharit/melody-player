@@ -12,11 +12,13 @@ import "../app_state.dart";
 import "../../application/downloads.dart";
 import "../../application/library_service.dart";
 import "../../application/models.dart";
+import "../../application/smart_playlists.dart";
 import "../../core/errors.dart" show failureMessage;
 import "../../core/library/models.dart";
 import "../../core/media.dart";
 import "../../platform/folders.dart";
-import "../controllers/playlists_controller.dart" show MissingPlaylistTracks;
+import "../controllers/playlists_controller.dart"
+    show MissingPlaylistTracks, PlaylistsController;
 import "../controllers/search_controller.dart";
 import "format.dart";
 
@@ -381,6 +383,239 @@ Future<void> showCreatePlaylistDialog(BuildContext context, MelodyApp app) =>
         app.navigate(3);
       },
     );
+
+/// Makes a smart playlist, or with [existing], changes one: its name and the
+/// rules that choose its tracks. A new one starts from a template.
+Future<void> showSmartPlaylistDialog(
+  BuildContext context,
+  MelodyApp app, {
+  SmartPlaylist? existing,
+}) {
+  final firstTemplate = smartPlaylistTemplates.first;
+  var rules = existing?.rules ?? firstTemplate.rules;
+  // Which template a new playlist starts from; null once edited by hand.
+  SmartPlaylistTemplate? template = existing == null ? firstTemplate : null;
+  final nameField = TextEditingController(
+    text: existing?.name ?? firstTemplate.name,
+  );
+  final artistField = TextEditingController(text: rules.artistContains);
+  String? nameError;
+  return showDialog<void>(
+    context: context,
+    builder: (context) => StatefulBuilder(
+      builder: (context, setState) {
+        void change(SmartPlaylistRules changed) =>
+            setState(() => rules = changed);
+
+        void useTemplate(SmartPlaylistTemplate chosen) => setState(() {
+          // A name the listener typed stays; a template's own name follows.
+          final previousName = template?.name;
+          if (nameField.text.trim().isEmpty ||
+              nameField.text.trim() == previousName) {
+            nameField.text = chosen.name;
+          }
+          template = chosen;
+          rules = chosen.rules;
+          artistField.text = chosen.rules.artistContains;
+        });
+
+        void submit() {
+          final completed = rules.copyWith(
+            artistContains: artistField.text.trim(),
+          );
+          try {
+            if (existing == null) {
+              app.playlists.createSmart(nameField.text, completed);
+              app.navigate(3);
+            } else {
+              app.playlists.updateSmart(
+                existing.id,
+                name: nameField.text,
+                rules: completed,
+              );
+            }
+            Navigator.of(context).pop();
+          } on FormatException catch (failure) {
+            setState(() => nameError = failure.message);
+          }
+        }
+
+        DropdownButtonFormField<T> choice<T>({
+          required String label,
+          required T value,
+          required List<(T, String)> options,
+          required void Function(T value) onChanged,
+        }) => DropdownButtonFormField<T>(
+          // A template replaces every rule; the key shows its value.
+          key: ValueKey("$label:$value"),
+          initialValue: value,
+          isExpanded: true,
+          decoration: InputDecoration(labelText: label),
+          items: [
+            for (final (option, text) in options)
+              DropdownMenuItem(value: option, child: Text(text)),
+          ],
+          onChanged: (chosen) {
+            if (chosen != null) onChanged(chosen);
+          },
+        );
+
+        List<(int, String)> dayOptions(String none, int current) => [
+          (0, none),
+          for (final days in {7, 30, 90, 365, current}.where((d) => d > 0))
+            (days, days == 7 ? "7 days (a week)" : "$days days"),
+        ];
+
+        return AlertDialog(
+          insetPadding: _dialogInsets,
+          title: Text(
+            existing == null ? "New smart playlist" : "Edit smart playlist",
+          ),
+          content: SizedBox(
+            width: _dialogWidth(context),
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                spacing: 14,
+                children: [
+                  const Text(
+                    "It fills itself from your library and listening, and "
+                    "stays up to date as you play.",
+                  ),
+                  if (existing == null)
+                    choice<SmartPlaylistTemplate?>(
+                      label: "Start from",
+                      value: template,
+                      options: [
+                        for (final item in smartPlaylistTemplates)
+                          (item, item.name),
+                        if (template == null) (null, "Custom rules"),
+                      ],
+                      onChanged: (chosen) {
+                        if (chosen != null) useTemplate(chosen);
+                      },
+                    ),
+                  TextField(
+                    controller: nameField,
+                    decoration: InputDecoration(
+                      labelText: "Playlist name",
+                      errorText: nameError,
+                    ),
+                  ),
+                  choice<SmartPlaylistTrackPool>(
+                    label: "Tracks from",
+                    value: rules.trackPool,
+                    options: [
+                      for (final pool in SmartPlaylistTrackPool.values)
+                        (pool, pool.label),
+                    ],
+                    onChanged: (pool) {
+                      template = null;
+                      change(rules.copyWith(trackPool: pool));
+                    },
+                  ),
+                  choice<int>(
+                    label: "Played in the last",
+                    value: rules.playedWithinDays,
+                    options: dayOptions("Any time", rules.playedWithinDays),
+                    onChanged: (days) {
+                      template = null;
+                      change(rules.copyWith(playedWithinDays: days));
+                    },
+                  ),
+                  choice<int>(
+                    label: "Not played for",
+                    value: rules.notPlayedForDays,
+                    options: dayOptions("Don't filter", rules.notPlayedForDays),
+                    onChanged: (days) {
+                      template = null;
+                      change(rules.copyWith(notPlayedForDays: days));
+                    },
+                  ),
+                  choice<int>(
+                    label: rules.countsRecentPlays
+                        ? "Plays in that time, at least"
+                        : "Plays, at least",
+                    value: rules.minimumPlays,
+                    options: [
+                      for (final plays in {
+                        0,
+                        1,
+                        2,
+                        3,
+                        5,
+                        10,
+                        25,
+                        rules.minimumPlays,
+                      })
+                        (plays, plays == 0 ? "Any number" : "$plays"),
+                    ],
+                    onChanged: (plays) {
+                      template = null;
+                      change(rules.copyWith(minimumPlays: plays));
+                    },
+                  ),
+                  TextField(
+                    controller: artistField,
+                    decoration: const InputDecoration(
+                      labelText: "Artist contains (optional)",
+                    ),
+                    onChanged: (_) => setState(() => template = null),
+                  ),
+                  choice<SmartPlaylistOrder>(
+                    label: "Order",
+                    value: rules.order,
+                    options: [
+                      for (final order in SmartPlaylistOrder.values)
+                        (order, order.label),
+                    ],
+                    onChanged: (order) {
+                      template = null;
+                      change(rules.copyWith(order: order));
+                    },
+                  ),
+                  choice<int>(
+                    label: "Size",
+                    value: rules.trackLimit,
+                    options: [
+                      for (final limit in {25, 50, 100, 250, rules.trackLimit})
+                        if (limit > 0) (limit, "Up to $limit tracks"),
+                      (0, "Every matching track"),
+                    ],
+                    onChanged: (limit) {
+                      template = null;
+                      change(rules.copyWith(trackLimit: limit));
+                    },
+                  ),
+                  if (rules.contradictory)
+                    Text(
+                      "Nothing can be played in the last "
+                      "${rules.playedWithinDays} days and also not played "
+                      "for ${rules.notPlayedForDays}. Change one of them.",
+                      style: TextStyle(
+                        color: Theme.of(context).colorScheme.error,
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(context).pop(),
+              child: const Text("Cancel"),
+            ),
+            FilledButton(
+              onPressed: rules.contradictory ? null : submit,
+              child: Text(existing == null ? "Create" : "Save"),
+            ),
+          ],
+        );
+      },
+    ),
+  );
+}
 
 Future<void> showRenamePlaylistDialog(
   BuildContext context,
@@ -897,10 +1132,16 @@ Future<void> exportPlaylist(MelodyApp app, Playlist playlist) => app.run(() {
     app,
     "Export playlist",
     "${safe.isEmpty ? "Playlist" : safe}.m3u8",
-    (directory) => app.services.library.exportPlaylistM3u8(
-      playlist.id,
-      directory: directory,
-    ),
+    (directory) => PlaylistsController.isSmart(playlist.id)
+        ? app.services.library.exportTracksM3u8(
+            playlist.name,
+            app.playlists.tracks(playlist.id),
+            directory: directory,
+          )
+        : app.services.library.exportPlaylistM3u8(
+            playlist.id,
+            directory: directory,
+          ),
     _exportedMessage("Playlist", app.playlists.tracks(playlist.id)),
   );
 });
