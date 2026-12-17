@@ -38,7 +38,7 @@ installs upgrade in place and keep their data directory. Do not change it.
 | just_audio / audio_session / just_audio_media_kit | `packages/melody_audio/pubspec.yaml` | 0.10.6 / 0.2.4 / 2.1.0, exact |
 | media_kit Windows audio / Linux libraries | `packages/melody_audio/pubspec.yaml` | 1.0.9 / 1.2.1, exact |
 | flutter_media_session | `packages/melody_audio/pubspec.yaml` | 3.0.9, exact |
-| FFmpeg | `tools/build/media.py` | provider SHA-256 verified on every fetch |
+| FFmpeg | `tools/build/media.py` `ARCHIVES` | 9.0.1 (binmgr), 9.1 (BtbN, Windows), 8.0 (Android); each by release and SHA-256 |
 
 `app/pubspec.yaml` pins only `serious_python` itself, which accepts any later
 compatible platform package (`serious_python_darwin` and the rest). Those must

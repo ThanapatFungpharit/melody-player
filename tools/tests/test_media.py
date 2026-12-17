@@ -3,13 +3,11 @@ from __future__ import annotations
 import hashlib
 import io
 import json
-import os
 import shutil
 import subprocess
 import tarfile
 import tempfile
 import unittest
-import urllib.error
 import zipfile
 from pathlib import Path
 from unittest import mock
@@ -17,10 +15,7 @@ from unittest import mock
 from tools.build.media import (
     ARCHIVES,
     Archive,
-    ResolvedArchive,
     _extract_programs,
-    _resolve_archive,
-    _rolling_release,
     _validate_audio_encoders,
     fetch_bundle,
     main,
@@ -58,32 +53,14 @@ class MediaBinaryFetcherTests(unittest.TestCase):
             if platform_name == "windows":
                 self.assertNotIn("-shared", archive.filename)
 
-    def test_windows_release_resolves_provider_digest(self) -> None:
-        archive = ARCHIVES[("windows", "x86_64")]
-        with mock.patch(
-            "tools.build.media._rolling_release",
-            return_value=("latest", ((archive.filename, archive.url, "a" * 64),)),
-        ):
-            resolved = _resolve_archive(archive)
-        self.assertEqual(resolved.url, archive.url)
-        self.assertEqual(resolved.sha256, "a" * 64)
-        self.assertEqual(resolved.version, "latest")
-
-    def test_release_lookup_sends_github_token_when_set(self) -> None:
-        response = io.BytesIO(json.dumps({"tag_name": "v1", "assets": []}).encode())
-        with (
-            mock.patch.dict(os.environ, {"GITHUB_TOKEN": "token"}),
-            mock.patch("urllib.request.urlopen", return_value=response) as urlopen,
-        ):
-            _rolling_release("owner/repo")
-
-        request = urlopen.call_args.args[0]
-        self.assertEqual(request.get_header("Authorization"), "Bearer token")
-        # Not releases/latest, whose filenames change with every build.
-        self.assertEqual(
-            request.full_url,
-            "https://api.github.com/repos/owner/repo/releases/tags/latest",
-        )
+    def test_every_bundle_is_pinned_by_release_and_checksum(self) -> None:
+        # A floating release ("latest") would ship whatever was built that day.
+        for key, archive in ARCHIVES.items():
+            with self.subTest(target=key):
+                self.assertRegex(archive.sha256, r"^[0-9a-f]{64}$")
+                self.assertNotIn("latest", archive.url)
+                self.assertNotIn("master", archive.filename)
+                self.assertIn(archive.version, archive.url)
 
     def test_rejects_missing_audio_encoders(self) -> None:
         result = subprocess.CompletedProcess(
@@ -134,53 +111,41 @@ class MediaBinaryFetcherTests(unittest.TestCase):
                 fetch_bundle("windows", "x86_64", binary_root=output)
                 self.assertEqual(fetch.call_count, 3)
 
-    def test_new_release_digest_refreshes_cached_windows_bundle(self) -> None:
+    def test_a_new_pin_replaces_the_cached_bundle(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            archives = []
-            for version in (b"first", b"second"):
-                source = root / f"{version.decode()}.zip"
+            pins = []
+            for version in ("first", "second"):
+                source = root / f"{version}.zip"
                 with zipfile.ZipFile(source, "w") as package:
                     package.writestr("ffmpeg.exe", version)
                     package.writestr("ffprobe.exe", version)
-                archives.append(source)
-            archive = Archive(
-                "fixture.zip",
-                None,
-                release_root="https://example.test/releases/latest",
-                version="latest",
-                repository="example/test",
-            )
+                digest = hashlib.sha256(source.read_bytes()).hexdigest()
+                pins.append(
+                    (source, Archive(f"{version}.zip", digest, version=version))
+                )
             current = [0]
 
-            def resolve(_archive: Archive) -> ResolvedArchive:
-                digest = hashlib.sha256(archives[current[0]].read_bytes()).hexdigest()
-                return ResolvedArchive(
-                    archive.url, digest, "latest", "https://example.test"
-                )
-
             def download(_url: str, destination: Path) -> None:
-                shutil.copy2(archives[current[0]], destination)
+                shutil.copy2(pins[current[0]][0], destination)
 
             with (
-                mock.patch.dict(ARCHIVES, {("windows", "x86_64"): archive}),
-                mock.patch(
-                    "tools.build.media._resolve_archive", side_effect=resolve
-                ) as release,
                 mock.patch(
                     "tools.build.media._download", side_effect=download
                 ) as fetch,
                 mock.patch("tools.build.media._validate_audio_encoders"),
             ):
-                target = fetch_bundle("windows", "x86_64", binary_root=root / "output")
+                with mock.patch.dict(ARCHIVES, {("windows", "x86_64"): pins[0][1]}):
+                    target = fetch_bundle(
+                        "windows", "x86_64", binary_root=root / "output"
+                    )
+                    fetch_bundle("windows", "x86_64", binary_root=root / "output")
+                self.assertEqual(fetch.call_count, 1)
                 current[0] = 1
-                fetch_bundle("windows", "x86_64", binary_root=root / "output")
+                with mock.patch.dict(ARCHIVES, {("windows", "x86_64"): pins[1][1]}):
+                    fetch_bundle("windows", "x86_64", binary_root=root / "output")
                 self.assertEqual(fetch.call_count, 2)
                 self.assertEqual((target / "ffmpeg.exe").read_bytes(), b"second")
-
-                release.side_effect = urllib.error.URLError("offline")
-                fetch_bundle("windows", "x86_64", binary_root=root / "output")
-                self.assertEqual(fetch.call_count, 2)
 
     def test_unsupported_cli_target_fails(self) -> None:
         with (
