@@ -148,7 +148,11 @@ class _QueuePanelState extends State<QueuePanel> {
                           final track = app.services.manager.getTrack(trackId);
                           final details = app.services.library.details(trackId);
                           final current = index == queue.currentIndex;
-                          final status = queueItemStatus(queue, index);
+                          final status = queueItemStatus(
+                            queue,
+                            index,
+                            suggested: app.autoplay.isSuggestion(trackId),
+                          );
                           return TrackListRow(
                             key: ValueKey("queue:$index:$trackId"),
                             app: app,

@@ -671,17 +671,24 @@ QueueModeStatus queueModeStatus(PlaybackQueue queue) => switch (queue.repeat) {
 };
 
 /// Describes a queue row by its actual automatic playback role.
-String queueItemStatus(PlaybackQueue queue, int index) {
+String queueItemStatus(
+  PlaybackQueue queue,
+  int index, {
+  bool suggested = false,
+}) {
   if (index == queue.currentIndex) {
     return queue.repeat == RepeatMode.track
         ? "Now playing · On repeat"
+        : suggested
+        ? "Now playing · Suggested"
         : "Now playing";
   }
   if (queue.repeat != RepeatMode.track &&
       index == queue.nextIndex(automatic: true)) {
-    return "Up next";
+    return suggested ? "Up next · Suggested" : "Up next";
   }
-  return index < queue.currentIndex ? "Played" : "Queued";
+  if (index < queue.currentIndex) return "Played";
+  return suggested ? "Suggested" : "Queued";
 }
 
 /// BrandMark's gradient, from the top-left corner to the bottom-right.
