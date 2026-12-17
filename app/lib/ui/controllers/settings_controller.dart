@@ -114,6 +114,9 @@ class SettingsController extends ChangeNotifier {
       app.search.sourceChanged();
       app.home.sourceChanged();
     }
+    if (settings.autoplaySuggestions != old.autoplaySuggestions) {
+      app.autoplay.settingsChanged();
+    }
   }
 
   String get cookieStatus => _savedCookieExists
