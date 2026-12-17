@@ -11,18 +11,23 @@ import stat
 import subprocess
 import tarfile
 import tempfile
-import urllib.error
 import urllib.request
 import zipfile
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
-from typing import Any
 
 from tools.common import MEDIA, host_architecture, host_platform
 
 VERSION = "v9.0.1"
 RELEASE_ROOT = f"https://github.com/binmgr/ffmpeg/releases/download/{VERSION}"
-BTBN_RELEASE_ROOT = "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest"
+# BtbN keeps the last build of each month for two years (and only the last 14
+# daily builds), so pin a month's last build, and move to a later one on purpose.
+BTBN_RELEASE = "autobuild-2026-11-30-12-45"
+BTBN_RELEASE_ROOT = (
+    f"https://github.com/BtbN/FFmpeg-Builds/releases/download/{BTBN_RELEASE}"
+)
+BTBN_VERSION = "n9.1-7-gb19b76de55"
+BTBN_SOURCE_CODE = f"https://github.com/BtbN/FFmpeg-Builds/tree/{BTBN_RELEASE}"
 ANDROID_VERSION = "build-264"
 ANDROID_RELEASE_ROOT = (
     f"https://github.com/rhythmcache/ffmpeg-android/releases/download/{ANDROID_VERSION}"
@@ -34,46 +39,36 @@ REQUIRED_AUDIO_ENCODERS = frozenset({"libmp3lame", "aac", "libopus"})
 @dataclass(frozen=True)
 class Archive:
     filename: str
-    sha256: str | None
+    sha256: str
     release_root: str = RELEASE_ROOT
     version: str = VERSION
     license: str = "GPL-2.0-or-later"
     source_code: str = f"https://github.com/binmgr/ffmpeg/tree/{VERSION}"
-    repository: str | None = None
 
     @property
     def url(self) -> str:
         return f"{self.release_root}/{self.filename}"
 
 
-@dataclass(frozen=True)
-class ResolvedArchive:
-    url: str
-    sha256: str
-    version: str
-    source_code: str
-
-
 ARCHIVES: dict[tuple[str, str], Archive] = {
-    # The static builds: Melody bundles only ffmpeg.exe and ffprobe.exe, and
-    # a "-shared" build's programs cannot start without the DLLs beside them.
-    # The master names stay the same from one rolling release to the next,
-    # where a release branch's (n9.0, n8.1) leave once BtbN stops building it.
+    # BtbN's static builds of the FFmpeg 9.1 release branch: Melody bundles
+    # only ffmpeg.exe and ffprobe.exe, and a "-shared" build's programs cannot
+    # start without the DLLs beside them.
     ("windows", "x86_64"): Archive(
-        "ffmpeg-master-latest-win64-gpl.zip",
-        None,
+        f"ffmpeg-{BTBN_VERSION}-win64-gpl-9.1.zip",
+        "9eed0a1d7afe36f2ecb44c03104a545c62ef87cc017f7d862ea18bffe0204a14",
         release_root=BTBN_RELEASE_ROOT,
-        version="latest",
+        version=BTBN_VERSION,
         license="GPL-3.0-or-later",
-        repository="BtbN/FFmpeg-Builds",
+        source_code=BTBN_SOURCE_CODE,
     ),
     ("windows", "arm64"): Archive(
-        "ffmpeg-master-latest-winarm64-gpl.zip",
-        None,
+        f"ffmpeg-{BTBN_VERSION}-winarm64-gpl-9.1.zip",
+        "aacf1a4bb73a3da118361d0a7e02dc9a3ebbd805b9218994b1a1cfad2579b73f",
         release_root=BTBN_RELEASE_ROOT,
-        version="latest",
+        version=BTBN_VERSION,
         license="GPL-3.0-or-later",
-        repository="BtbN/FFmpeg-Builds",
+        source_code=BTBN_SOURCE_CODE,
     ),
     ("linux", "x86_64"): Archive(
         "ffmpeg-linux-amd64.tar.gz",
@@ -118,74 +113,6 @@ ARCHIVES: dict[tuple[str, str], Archive] = {
 }
 
 
-def _rolling_release(
-    repository: str,
-) -> tuple[str, tuple[tuple[str, str, str], ...]]:
-    """The assets of ``repository``'s rolling release, the one tagged ``latest``.
-
-    GitHub's "latest release" is a different one: BtbN's dated builds, whose
-    filenames change with every build.
-    """
-    headers = {
-        "Accept": "application/vnd.github+json",
-        "User-Agent": "Melody-build/1",
-    }
-    # CI runners share IPs, so anonymous requests soon hit GitHub's rate limit.
-    if token := os.environ.get("GITHUB_TOKEN"):
-        headers["Authorization"] = f"Bearer {token}"
-    request = urllib.request.Request(
-        f"https://api.github.com/repos/{repository}/releases/tags/latest",
-        headers=headers,
-    )
-    with urllib.request.urlopen(request, timeout=10) as response:
-        payload: Any = json.load(response)
-    if not isinstance(payload, dict):
-        raise TypeError(f"GitHub returned an invalid release manifest for {repository}")
-    tag = payload.get("tag_name")
-    assets = payload.get("assets")
-    if not isinstance(tag, str) or not isinstance(assets, list):
-        raise TypeError(f"GitHub returned an invalid release manifest for {repository}")
-    resolved_assets: list[tuple[str, str, str]] = []
-    for asset in assets:
-        if not isinstance(asset, dict):
-            continue
-        filename = asset.get("name")
-        url = asset.get("browser_download_url")
-        digest = asset.get("digest")
-        if (
-            isinstance(filename, str)
-            and isinstance(url, str)
-            and isinstance(digest, str)
-            and digest.startswith("sha256:")
-        ):
-            sha256 = digest.removeprefix("sha256:")
-            if len(sha256) == 64 and all(
-                character in "0123456789abcdef" for character in sha256
-            ):
-                resolved_assets.append((filename, url, sha256))
-    return tag, tuple(resolved_assets)
-
-
-def _resolve_archive(archive: Archive) -> ResolvedArchive:
-    if archive.sha256 is not None:
-        return ResolvedArchive(
-            archive.url, archive.sha256, archive.version, archive.source_code
-        )
-    if archive.repository is None:
-        raise ValueError(f"No release repository for {archive.filename}")
-    version, assets = _rolling_release(archive.repository)
-    matches = [asset for asset in assets if asset[0] == archive.filename]
-    if len(matches) != 1:
-        raise RuntimeError(
-            f"Expected one {archive.filename!r} asset in "
-            f"{archive.repository}'s release tagged latest, found {len(matches)}"
-        )
-    _, url, sha256 = matches[0]
-    return ResolvedArchive(
-        url, sha256, version, f"https://github.com/{archive.repository}/tree/{version}"
-    )
-
-
 def fetch_bundle(
     platform_name: str,
     architecture: str,
@@ -203,28 +130,19 @@ def fetch_bundle(
     suffix = ".exe" if platform_name == "windows" else ""
     expected = (target / f"ffmpeg{suffix}", target / f"ffprobe{suffix}")
     metadata_path = target / "bundle.json"
-    try:
-        resolved = _resolve_archive(archive)
-    except urllib.error.URLError, TimeoutError:
-        if archive.repository is None or not _cache_valid(
-            metadata_path, archive, expected, resolved=None
-        ):
-            raise
-        print(f"Using cached media tools offline for {platform_name}/{architecture}")
-        return target
-    if _cache_valid(metadata_path, archive, expected, resolved=resolved):
+    if _cache_valid(metadata_path, archive, expected):
         print(f"Using cached media tools for {platform_name}/{architecture}")
         return target
 
     with tempfile.TemporaryDirectory(prefix="melody-ffmpeg-") as temporary:
         download = Path(temporary) / archive.filename
-        print(f"Downloading {resolved.url}")
-        _download(resolved.url, download)
+        print(f"Downloading {archive.url}")
+        _download(archive.url, download)
         actual_digest = _sha256(download)
-        if actual_digest != resolved.sha256:
+        if actual_digest != archive.sha256:
             raise RuntimeError(
                 f"Checksum mismatch for {archive.filename}: expected "
-                f"{resolved.sha256}, received {actual_digest}"
+                f"{archive.sha256}, received {actual_digest}"
             )
         extracted = _extract_programs(download, Path(temporary) / "extracted")
         # The encoder check runs the downloaded program, so only on its host.
@@ -254,12 +172,12 @@ def fetch_bundle(
     metadata_text = (
         json.dumps(
             {
-                "version": resolved.version,
-                "source": resolved.url,
-                "archive_sha256": resolved.sha256,
+                "version": archive.version,
+                "source": archive.url,
+                "archive_sha256": archive.sha256,
                 "program_sha256": program_hashes,
                 "license": archive.license,
-                "source_code": resolved.source_code,
+                "source_code": archive.source_code,
             },
             indent=2,
         )
@@ -279,8 +197,6 @@ def _cache_valid(
     metadata_path: Path,
     archive: Archive,
     expected: tuple[Path, Path],
-    *,
-    resolved: ResolvedArchive | None,
 ) -> bool:
     if not metadata_path.is_file() or not all(path.is_file() for path in expected):
         return False
@@ -291,22 +207,10 @@ def _cache_valid(
         program_hashes = metadata.get("program_sha256")
         if not isinstance(program_hashes, dict):
             return False
-        source = resolved.url if resolved is not None else archive.url
-        if resolved is None:
-            archive_sha256 = metadata.get("archive_sha256")
-            valid_archive_sha256 = (
-                isinstance(archive_sha256, str)
-                and len(archive_sha256) == 64
-                and all(character in "0123456789abcdef" for character in archive_sha256)
-            )
-        else:
-            valid_archive_sha256 = (
-                metadata.get("archive_sha256") == resolved.sha256
-                and metadata.get("version") == resolved.version
-            )
         return (
-            metadata.get("source") == source
-            and valid_archive_sha256
+            metadata.get("source") == archive.url
+            and metadata.get("archive_sha256") == archive.sha256
+            and metadata.get("version") == archive.version
             and all(
                 isinstance(program_hashes.get(path.name), str)
                 and _sha256(path) == program_hashes[path.name]

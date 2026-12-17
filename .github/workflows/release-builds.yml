@@ -6,16 +6,14 @@ on:
     tags:
       - "v*"
 
-# The builds only read the repository and upload workflow artifacts. Every
-# step sees GITHUB_TOKEN (below) beside the signing secrets, so it gets no
-# write access. Only the release job, which has no secrets, can write.
+# The builds only read the repository and upload workflow artifacts, so their
+# token gets no write access beside the signing secrets. Only the release job,
+# which has no secrets, can write.
 permissions:
   contents: read
 
 env:
   FLUTTER_VERSION: "3.47.7"
-  # Authenticates the media tools' GitHub release lookups.
-  GITHUB_TOKEN: ${{ github.token }}
 
 jobs:
   preflight:
@@ -185,6 +183,8 @@ jobs:
       contents: write
     env:
       VERSION: ${{ needs.preflight.outputs.version }}
+      # gh release create authenticates with it.
+      GITHUB_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/download-artifact@v8
         with:
