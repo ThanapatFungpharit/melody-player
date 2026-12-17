@@ -7,6 +7,7 @@ import "package:melody_audio/melody_audio.dart";
 import "../application/audio_adjustments.dart";
 import "../application/download_report.dart";
 import "../application/listening.dart";
+import "../application/smart_playlists.dart";
 import "../application/lyrics.dart";
 import "../application/models.dart";
 import "../application/autoplay.dart";
@@ -121,10 +122,14 @@ class MelodyApp {
       services.store,
     );
     scrobbler = Scrobbler(services.store, ListenBrainzClient());
+    smartPlaylists = SmartPlaylists(services.store, services.manager);
     _listenSubscription = listening.listens.listen((listen) {
       scrobbler.add(listen);
       statistics.listened();
+      // Smart playlists that count recent plays take in the new listen.
+      unawaited(smartPlaylists.refreshRecentPlays());
     });
+    unawaited(smartPlaylists.refreshRecentPlays());
     unawaited(scrobbler.sendPending());
     services.downloads.onRecord = _downloadChanged;
     home = HomeController(this);
@@ -268,6 +273,9 @@ class MelodyApp {
   late final AudioAdjustments adjustments;
   late final ListeningTracker listening;
   late final Scrobbler scrobbler;
+
+  /// Playlists that fill themselves from rules; listed beside the others.
+  late final SmartPlaylists smartPlaylists;
   late final StreamSubscription<Listen> _listenSubscription;
   late final StreamSubscription<PlaybackChange> _playbackSubscription;
   Timer? _loudnessStart;
@@ -778,6 +786,7 @@ class MelodyApp {
     unawaited(_listenSubscription.cancel());
     unawaited(listening.close());
     scrobbler.dispose();
+    smartPlaylists.dispose();
     statistics.dispose();
     backend.close();
     playback.close();

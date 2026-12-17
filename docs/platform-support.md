@@ -22,6 +22,7 @@ a control that does nothing. The checks live in `app/lib/platform/features.dart`
 | ytmusicapi and yt-dlp engine updates | Yes | Yes | Yes | Yes |
 | App icon follows the accent color | No | No | No | Yes, once Melody leaves the screen |
 | Equalizer (Settings → Sound) | No | No | No | Yes (the system `Equalizer` effect, mapped onto the device's bands) |
+| Crossfade between tracks (Settings → Sound) | Yes | Yes | Yes | Yes |
 | Track and album loudness (track menu → Adjust loudness) | Cuts; raises up to the 6 dB mpv allows, within the track's peaks | Cuts only | Cuts; raises up to the 6 dB mpv allows, within the track's peaks | Cuts; raises up to 12 dB with the limiter |
 | Listening statistics, ListenBrainz scrobbling | Yes | Yes | Yes | Yes |
 | Low Power Mode follows the system's power saving | Energy Saver, read on return to Melody | Low Power Mode (`pmset`), read on return | Power saver profile (ACPI platform profile or power-profiles-daemon), read on return | Battery Saver, as it changes |
@@ -32,6 +33,13 @@ Loudness group (normalization, and a pointer to the per-track offsets): the bund
 filters, and AVPlayer on macOS has no equalizer. On Android the equalizer and
 its interaction with audio focus and other apps' effects still need a check on
 a physical device; the headless tests drive a fake decoder.
+
+Crossfade is off by default and works the same on every platform: a second
+decoder plays the next track under the first one for the length chosen in
+Settings → Sound (see [architecture](architecture.md#playback)). It has not yet
+been heard on real hardware. Two decoders playing at once still need a check
+on each platform, above all on Android, where both share the app's audio
+focus and each carries its own loudness and equalizer effects.
 
 ## Details
 

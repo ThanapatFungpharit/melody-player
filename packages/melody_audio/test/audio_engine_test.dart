@@ -1370,6 +1370,206 @@ void main() {
       });
     });
   });
+  group("crossfade", () {
+    const end = FakeAudioPlayer.trackDuration;
+    const fadeLength = Duration(seconds: 1);
+    late List<AudioEngineEvent> events;
+
+    void record(AudioEngineEvent event) => events.add(event);
+
+    setUp(() {
+      events = [];
+      engine.attach(record);
+      engine.setCrossfade(fadeLength);
+    });
+
+    tearDown(() {
+      engine.setCrossfade(Duration.zero);
+      engine.detach(record);
+    });
+
+    List<AudioQueueItem> gained(Map<String, double> gains) => [
+      for (final MapEntry(key: id, value: gain) in gains.entries)
+        AudioQueueItem(trackId: id, source: "/music/$id.mp3", gain: gain),
+    ];
+
+    Future<FakeAudioPlayer> playing(
+      List<AudioQueueItem> items, {
+      AudioRepeatMode repeatMode = AudioRepeatMode.off,
+    }) async {
+      await engine.setQueue(
+        items,
+        currentIndex: 0,
+        generation: 2,
+        autoplay: true,
+        repeatMode: repeatMode,
+      );
+      await _settle();
+      return audio.last;
+    }
+
+    Future<void> wait(int milliseconds) =>
+        Future<void>.delayed(Duration(milliseconds: milliseconds));
+
+    test("fades the next track in over the end of the playing one", () async {
+      final outgoing = await playing(_items(["a", "b", "c"]));
+      final decodersBefore = audio.players.length;
+      // 1.5 s left: inside the preparation lead, half a second before the
+      // fade.
+      outgoing.advanceTo(end - const Duration(milliseconds: 1500));
+      await _settle();
+      final incoming = audio.last;
+      expect(audio.players.length, decodersBefore + 1);
+      expect(_rowIds(incoming), ["b"]);
+      expect(incoming.playing, isFalse);
+      expect(incoming.volumes.last, 0);
+      expect(engine.crossfading, isFalse);
+
+      await wait(600);
+      // The fade has begun: the next track is the playing one.
+      expect(engine.crossfading, isTrue);
+      expect(incoming.playing, isTrue);
+      final change = events.whereType<AudioTrackChanged>().single;
+      expect(change.trackId, "b");
+      expect(change.index, 1);
+      expect(change.generation.isOdd, isTrue);
+      expect(engine.snapshot().trackId, "b");
+      await wait(300);
+      expect(outgoing.volumes.last, inExclusiveRange(0, 1));
+      expect(incoming.volumes.last, inExclusiveRange(0, 1));
+
+      await wait(1000);
+      expect(engine.crossfading, isFalse);
+      expect(outgoing.disposed, isTrue);
+      expect(incoming.volumes.last, 1);
+      // The new decoder holds the window after it, as after any transition.
+      expect(_rowIds(incoming), ["b", "c"]);
+    });
+
+    test("each track keeps its own gain through the fade", () async {
+      final outgoing = await playing(gained({"a": 0.5, "b": 0.25}));
+      outgoing.advanceTo(end - const Duration(milliseconds: 1200));
+      await wait(800);
+      expect(engine.crossfading, isTrue);
+      final incoming = audio.last;
+      expect(outgoing.volumes.last, lessThanOrEqualTo(0.5));
+      expect(incoming.volumes.last, lessThanOrEqualTo(0.25));
+      await wait(1200);
+      expect(engine.crossfading, isFalse);
+      expect(incoming.volumes.last, closeTo(0.25, 1e-9));
+    });
+
+    test("a pause during the fade stops the outgoing track", () async {
+      final outgoing = await playing(_items(["a", "b"]));
+      outgoing.advanceTo(end - const Duration(milliseconds: 1200));
+      await wait(500);
+      expect(engine.crossfading, isTrue);
+      final incoming = audio.last;
+
+      await engine.pause();
+      await _settle();
+      expect(engine.crossfading, isFalse);
+      expect(outgoing.disposed, isTrue);
+      expect(incoming.playing, isFalse);
+      // Resuming plays the new track at its own level.
+      expect(incoming.volumes.last, 1);
+    });
+
+    test(
+      "Next during the fade ends it and moves on from the new track",
+      () async {
+        final outgoing = await playing(_items(["a", "b", "c"]));
+        outgoing.advanceTo(end - const Duration(milliseconds: 1200));
+        await wait(500);
+        expect(engine.crossfading, isTrue);
+        final incoming = audio.last;
+        await _settle();
+
+        await engine.handleMediaAction(MediaCommand.skipToNext);
+        await _settle();
+        expect(engine.crossfading, isFalse);
+        expect(outgoing.disposed, isTrue);
+        expect(incoming.index, 1);
+      },
+    );
+
+    test("the last row, repeat-one, and crossfade off stay gapless", () async {
+      var player = await playing(_items(["a"]));
+      var decoders = audio.players.length;
+      player.advanceTo(end - const Duration(milliseconds: 1500));
+      await wait(700);
+      expect(audio.players.length, decoders);
+
+      player = await playing(
+        _items(["a", "b"]),
+        repeatMode: AudioRepeatMode.track,
+      );
+      decoders = audio.players.length;
+      player.advanceTo(end - const Duration(milliseconds: 1500));
+      await wait(700);
+      expect(audio.players.length, decoders);
+
+      engine.setCrossfade(Duration.zero);
+      player = await playing(_items(["a", "b"]));
+      decoders = audio.players.length;
+      player.advanceTo(end - const Duration(milliseconds: 1500));
+      await wait(700);
+      expect(audio.players.length, decoders);
+      expect(engine.crossfading, isFalse);
+    });
+
+    test(
+      "an edit that changes the next row prepares that row instead",
+      () async {
+        final outgoing = await playing(_items(["a", "b"]));
+        outgoing.advanceTo(end - const Duration(seconds: 4));
+        await _settle();
+        final preparedB = audio.last;
+        expect(_rowIds(preparedB), ["b"]);
+
+        await updateQueue(["a", "x", "b"], 0);
+        await _settle();
+        expect(preparedB.disposed, isTrue);
+        expect(_rowIds(audio.last), ["x"]);
+      },
+    );
+
+    test("a new selection releases a prepared next track", () async {
+      final outgoing = await playing(_items(["a", "b"]));
+      outgoing.advanceTo(end - const Duration(seconds: 4));
+      await _settle();
+      final prepared = audio.last;
+      expect(_rowIds(prepared), ["b"]);
+
+      await setQueue(["c"], 0, generation: 4, autoplay: true);
+      await _settle();
+      expect(prepared.disposed, isTrue);
+      expect(engine.crossfading, isFalse);
+    });
+
+    test("a volume change during the fade reaches both tracks", () async {
+      final outgoing = await playing(_items(["a", "b"]));
+      outgoing.advanceTo(end - const Duration(milliseconds: 1200));
+      await wait(700);
+      expect(engine.crossfading, isTrue);
+      final incoming = audio.last;
+
+      engine.setVolume(0);
+      await _settle();
+      expect(outgoing.volumes.last, 0);
+      expect(incoming.volumes.last, 0);
+      engine.setVolume(1);
+      await wait(1200);
+      expect(incoming.volumes.last, 1);
+    });
+
+    test("the setting stays between off and the longest fade", () {
+      engine.setCrossfade(const Duration(minutes: 1));
+      expect(engine.crossfade, AudioEngine.maxCrossfade);
+      engine.setCrossfade(const Duration(seconds: -3));
+      expect(engine.crossfade, Duration.zero);
+    });
+  });
 }
 
 /// A queue that counts how many rows the engine reads.

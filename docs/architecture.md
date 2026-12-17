@@ -194,6 +194,7 @@ them to the playback controller.
 | Lyrics embedded in downloaded audio | The media file, written in staging before artwork verification and hashing | MP3 gets a `USLT` frame from `core/id3_lyrics.dart` (FFmpeg can only write a non-standard `TXXX`); other formats get FFmpeg's tag through the worker |
 | Lyrics written into older library audio (desktop) | `LyricsEmbedder`, when asked in **Settings → Maintenance** | Written into a `.melody-tmp-*` copy, swapped in under the library mutation lock, then rehashed; a playing file or one that cannot take lyrics is left as it is and counted in the result; Loudness is measured again for a rewritten file |
 | Listens (plays that counted) | `ListeningTracker` (`application/listening.dart`) decides; `ApplicationStore` stores them in the `listens` table | The tracker only reads `PlaybackController` state; statistics are read by `loadListeningStats` on a read-only connection in a background isolate |
+| Smart playlists (name and rules) | `SmartPlaylists` (`application/smart_playlists.dart`), in the `smart_playlists` state row | Tracks are never stored: they are chosen from the library, track details and recent listens each time the list is shown, so a smart playlist cannot be reordered or edited track by track |
 | Listens waiting for ListenBrainz, its token | `Scrobbler` (`application/scrobbling.dart`), in the `scrobble_queue` table and the `scrobbling` state row | Receives finished listens only; nothing in playback waits for it |
 | Equalizer, track and album gain offsets | `AudioAdjustments` (`application/audio_adjustments.dart`): `equalizer` and `album_gains` state rows, a track's `gain_db` in its details | `PlaybackController` folds offsets and equalizer headroom into each row's gain; `AudioEngine.setEqualizer` applies the curve (Android) |
 | Loudness measurements and normalization gains | `LoudnessNormalizer` (`application/loudness.dart`), cached in `cache/loudness.json` by track ID with the file's size and modification time | FFmpeg's `ebur128` filter measures integrated loudness and true peak (`core/loudness.dart`), one file at a time in its own process, from 10 seconds after launch, for new tracks, and for what plays next; a file whose size or time changed is hashed first (its audio packets, with FFmpeg's `streamhash`, no decoding), so a rewrite of only tags, lyrics, or cover art keeps its measurement and only new audio is measured again; a corrupted or unsupported one is recorded so it is not retried until it changes; each `AudioQueueItem` carries its gain, which the engine multiplies with the volume |
@@ -324,9 +325,9 @@ each track plays), while the equalizer is a preference over every track (its
 tone), applied as a decoder effect. `LoudnessNormalizer` is a background
 measurement service with a cache; `AudioAdjustments` holds the listener's
 equalizer and offsets in `ApplicationStore`. They meet only in the chain
-above. Settings shows them together, under Sound, in two groups: Loudness
+above. Settings shows them together, under Sound, in groups: Loudness
 (normalization, its target, and a pointer to the per-track Adjust loudness)
-and Equalizer.
+and Equalizer, with Between tracks (crossfade) between them.
 
 The equalizer is a ten-band curve (31 Hz to 16 kHz) the app owns.
 `AudioEngine.setEqualizer` applies it to the active and preparing decoders and
@@ -336,6 +337,38 @@ its center frequency (interpolated on a log scale, clamped to the device's
 range). The effect is switched off while the curve is flat or the equalizer is
 off, so that playback takes the same path as before. Elsewhere it is remembered
 but does nothing (see [platform support](platform-support.md)).
+
+Crossfade (Settings → Sound, off by default) replaces the gapless handoff
+with a fade, using a second decoder because just_audio plays one source at a
+time. `AudioEngine.setCrossfade` takes the length, up to 12 seconds, and the
+boundary planner that schedules gain changes also plans the fade:
+
+- **Preparing.** `AudioEngine.crossfadePrepareLead` (5 s) before the fade, a
+  new decoder loads the next row alone, silent, with the equalizer applied. A
+  row that fails to load, or is not ready in time, keeps the gapless handoff.
+- **Starting.** The fade lasts the chosen length, but never more than half of
+  either track, and it ends `crossfadeTail` (100 ms) before the outgoing track
+  does, so the old decoder's own transition never sounds. A fade shorter than
+  half a second is not worth it, so that transition stays gapless. At the
+  start the incoming decoder becomes the active one, as in a gapless
+  transition: the generation moves to the next odd number, the track change
+  and load events go out, system controls show the new track, and the window
+  of upcoming rows is appended to the new decoder.
+- **Fading.** The outgoing decoder keeps playing, no longer active, while the
+  engine sets both levels every 50 ms on equal-power curves (sine and cosine),
+  each from its own row's gain and the listener's volume through the same
+  `_level` chain as above. So normalization, offsets, and volume changes still
+  apply mid-fade, and the outgoing track keeps its own gain to the end.
+- **Ending.** The fade ends when it completes, and early on pause, seek, a
+  selection, Next or Previous from any source, Stop, or an audio
+  interruption: the outgoing decoder stops and is released, and the incoming
+  track jumps to its full level. Only one fade runs at a time.
+
+Some transitions always stay gapless: repeat track (the decoder loops), the
+last row of a queue that does not repeat, and a row that is not the one right
+after the playing row. The sleep timer's "end of track" holds crossfade off
+while it waits (`PlaybackController.holdCrossfade`), because a fade would
+start the next track before the pause lands.
 
 Shuffle is a one-time in-place reorder of the whole queue: the current track
 moves to the top and stays current, and every other row follows it, whether it
@@ -714,6 +747,10 @@ work stays out of builds and event handlers:
   its own, and only while a view shows them. Recording a listen and the
   scrobble queue's reads are small single-row or `LIMIT 50` statements on the
   store's connection.
+- Smart playlists count recent plays with one grouped query per look-back
+  window, run by `loadRecentPlayCounts` in a background isolate on a read-only
+  connection, after each new listen and when a smart playlist opens. Choosing
+  the tracks themselves is an in-memory pass over the library.
 - Launch cleanup of cached artwork and saved lyrics runs in a background
   isolate, since it lists the folders and parses a URL for every library track.
 - The background pass that reads covers and tags opens a few files at a time in
@@ -729,6 +766,9 @@ isolate. Both are bounded by the size of the databases, not by the music.
 - Physical-device tests of the decoder window: gapless transitions with rows
   appended and removed on ExoPlayer and mpv, and playback continuing while the
   app is backgrounded on Android.
+- Physical-device tests of crossfade: two decoders at once under audio focus
+  and the loudness and equalizer effects on Android, mpv's volume curve during
+  a fade on Windows and Linux, and AVPlayer on macOS.
 - Physical-device lifecycle tests for background playback, notification
   reattachment, and interpreter reuse on Android.
 - macOS bundles copy FFmpeg into `Contents/Resources/ffmpeg` after
