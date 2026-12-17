@@ -37,6 +37,11 @@ class MobilePlaylists extends StatelessWidget {
               "Playlist actions",
               () => [
                 MenuAction(
+                  "New smart playlist",
+                  Icons.auto_awesome_rounded,
+                  () => showSmartPlaylistDialog(context, app),
+                ),
+                MenuAction(
                   "Import playlist",
                   Icons.playlist_add_rounded,
                   () => showActionSheet(
@@ -89,6 +94,8 @@ class _PlaylistDetail extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final favorites = PlaylistsController.isFavorites(playlist.id);
+    final smartPlaylist = app.playlists.smartPlaylist(playlist.id);
+    final smart = smartPlaylist != null;
     final tracks = app.playlists.tracks(playlist.id);
     final query = app.playlists.trackQuery;
     final filtering = query.trim().isNotEmpty;
@@ -106,7 +113,8 @@ class _PlaylistDetail extends StatelessWidget {
       },
       child: reorderablePage(
         // The controller takes the drop slot.
-        reorderable: !filtering,
+        // A smart playlist's order is its rules'.
+        reorderable: !filtering && !smart,
         onReorder: (oldIndex, newIndex) => app.run(
           () => app.playlists.reorder(
             playlist.id,
@@ -129,8 +137,18 @@ class _PlaylistDetail extends StatelessWidget {
               MoreButton(
                 playlist.name,
                 () => [
+                  if (smart)
+                    MenuAction(
+                      "Edit rules",
+                      Icons.tune_rounded,
+                      () => showSmartPlaylistDialog(
+                        context,
+                        app,
+                        existing: smartPlaylist,
+                      ),
+                    ),
                   if (tracks.isNotEmpty) ...[
-                    if (!favorites)
+                    if (!favorites && !smart)
                       MenuAction(
                         "Add tracks",
                         Icons.playlist_add_rounded,
@@ -164,7 +182,10 @@ class _PlaylistDetail extends StatelessWidget {
             style: context.text.headlineMedium!.copyWith(fontSize: 28),
           ),
           Text(
-            "${plural(tracks.length, "track")} · Drag a track to reorder",
+            smart
+                ? "${plural(tracks.length, "track")} · "
+                      "${smartPlaylist.rules.describe()}"
+                : "${plural(tracks.length, "track")} · Drag a track to reorder",
             style: context.text.bodySmall,
           ),
           Row(
@@ -218,7 +239,7 @@ class _PlaylistDetail extends StatelessWidget {
             selected: app.playback.currentTrackId == track.id,
             favorite: info.favorite,
             onTap: () => app.playback.playTracks(ids, startIndex: position),
-            leading: filtering ? null : reorderHandle(context, row),
+            leading: filtering || smart ? null : reorderHandle(context, row),
             trailing: MoreButton(
               track.displayTitle,
               () => playlistTrackActions(
@@ -237,6 +258,12 @@ class _PlaylistDetail extends StatelessWidget {
             const EmptyState(
               Icons.favorite_border_rounded,
               "Favorite a track and it appears here.",
+            )
+          else if (tracks.isEmpty && smart)
+            const EmptyState(
+              Icons.auto_awesome_rounded,
+              "No tracks match these rules yet. They fill in as you listen, "
+              "or edit the rules.",
             )
           else if (tracks.isEmpty)
             FilledButton.icon(
