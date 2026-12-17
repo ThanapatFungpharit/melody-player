@@ -502,6 +502,30 @@ void main() {
     expect(backend.seekedTo, [0]);
   });
 
+  test("the end of the queue is remembered until something plays", () async {
+    final ids = await tracks(["one.mp3", "two.mp3"]);
+    final playback = controller()
+      ..playTracks(ids, startIndex: 1)
+      ..onLoaded();
+    expect(playback.endOfQueueReached, isFalse);
+    playback.onCompleted();
+    expect(playback.endOfQueueReached, isTrue);
+    // Rows added to a finished queue wait; Next moves on to them.
+    playback.addLast(ids[0]);
+    expect(playback.endOfQueueReached, isTrue);
+    playback.next();
+    expect(playback.endOfQueueReached, isFalse);
+    expect(playback.queue.currentIndex, 2);
+    // Next on the last row counts, and Play or a seek starts over.
+    playback.next();
+    expect(playback.endOfQueueReached, isTrue);
+    playback.seek(0);
+    expect(playback.endOfQueueReached, isFalse);
+    playback.next();
+    playback.toggle();
+    expect(playback.endOfQueueReached, isFalse);
+  });
+
   test("next at the end keeps the current track's pending load", () async {
     final ids = await tracks(["one.mp3", "two.mp3"]);
     final playback = controller()
