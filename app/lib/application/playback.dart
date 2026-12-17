@@ -201,6 +201,8 @@ class PlaybackController {
     muted = settings.muted;
     previousVolume = settings.previousVolume;
     _applyVolume();
+    _crossfadeSeconds = settings.crossfadeSeconds;
+    _applyCrossfade();
     if (!listEquals(queue.items, originalItems)) _persist();
     _loudnessSubscription = loudness?.changes.listen(_loudnessChanged);
     // An offset or the equalizer's headroom moves the playing track too,
@@ -736,8 +738,42 @@ class PlaybackController {
     previousVolume = settings.previousVolume;
     muted = settings.muted;
     _applyVolume();
+    setCrossfadeSeconds(settings.crossfadeSeconds);
     _notify(PlaybackChange.volume);
   }
+
+  int _crossfadeSeconds = 0;
+  bool _crossfadeHeld = false;
+
+  /// How many seconds tracks fade into each other, from Settings.
+  int get crossfadeSeconds => _crossfadeSeconds;
+
+  /// Whether tracks currently fade into each other; false while the
+  /// setting is off or [holdCrossfade] keeps the handoff gapless.
+  bool get crossfading => _crossfadeSeconds > 0 && !_crossfadeHeld;
+
+  /// Changes how many seconds tracks fade into each other; 0 plays them
+  /// back to back with no gap.
+  void setCrossfadeSeconds(int seconds) {
+    final clamped = seconds.clamp(0, crossfadeSecondsChoices.last);
+    if (clamped == _crossfadeSeconds) return;
+    _crossfadeSeconds = clamped;
+    _applyCrossfade();
+  }
+
+  /// Keeps the gapless handoff while [held], whatever the setting says.
+  ///
+  /// The sleep timer holds it while it waits for the end of a track: a fade
+  /// would start the next track before the pause lands.
+  void holdCrossfade(bool held) {
+    if (held == _crossfadeHeld) return;
+    _crossfadeHeld = held;
+    _applyCrossfade();
+  }
+
+  void _applyCrossfade() => backend.setCrossfade(
+    Duration(seconds: crossfading ? _crossfadeSeconds : 0),
+  );
 
   // -- decoder callbacks ---------------------------------------------------
 

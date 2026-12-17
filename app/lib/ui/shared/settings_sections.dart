@@ -505,7 +505,7 @@ SettingsSection soundSettings(BuildContext context, MelodyApp app) {
   return SettingsSection(
     icon: Icons.graphic_eq_rounded,
     title: "Sound",
-    subtitle: "Even out loudness and shape the tone.",
+    subtitle: "Even out loudness, blend tracks and shape the tone.",
     mobileTitle: "Sound",
     mobileSubtitle: equalizerSummary == null
         ? loudnessSummary
@@ -548,12 +548,41 @@ SettingsSection soundSettings(BuildContext context, MelodyApp app) {
           "normalization on or off.",
         ),
         _sectionDivider,
+        _label(context, "BETWEEN TRACKS"),
+        _dropdown(
+          "Crossfade",
+          "${current.crossfadeSeconds}",
+          [
+            for (final seconds in crossfadeSecondsChoices)
+              ("$seconds", _crossfadeLabel(seconds)),
+          ],
+          (value) => controls.update(
+            (next) => next.crossfadeSeconds = int.parse(value),
+          ),
+          helper: current.crossfadeSeconds == 0
+              ? "Tracks play back to back with no gap, so live albums and "
+                    "DJ mixes flow on."
+              : "The end of each track fades into the start of the next. "
+                    "Short tracks get a shorter fade, and repeating one "
+                    "track never fades.",
+        ),
+        if (current.crossfadeSeconds > 0)
+          _note(
+            context,
+            "Skipping, seeking or pausing during a fade finishes it at "
+            "once. A sleep timer set for the end of a track turns the fade "
+            "off until it pauses.",
+          ),
+        _sectionDivider,
         _label(context, "EQUALIZER"),
         EqualizerControls(adjustments),
       ],
     ),
   );
 }
+
+String _crossfadeLabel(int seconds) =>
+    seconds == 0 ? "Off" : "$seconds seconds";
 
 /// One selectable accent color. The selected one carries a check, so the
 /// choice doesn't rest on color alone, and each names itself in a tooltip.

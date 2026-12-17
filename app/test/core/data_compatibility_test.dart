@@ -1,4 +1,5 @@
 import "../support/temp.dart";
+
 import "dart:convert";
 import "dart:io";
 
@@ -425,6 +426,25 @@ void main() {
     );
     expect(saved.normalizeLoudness, isFalse);
     expect(saved.loudnessTarget, -18);
+  });
+
+  test("crossfade defaults off, and odd values fall back", () {
+    // Settings saved before crossfade existed.
+    final earlier = AppSettings.fromJson({}, defaultDownloadDirectory: "/m");
+    expect(earlier.crossfadeSeconds, 0);
+
+    for (final odd in [5, 30, -2, "6", 6.0]) {
+      final settings = AppSettings.fromJson({
+        "crossfade_seconds": odd,
+      }, defaultDownloadDirectory: "/m");
+      expect(settings.crossfadeSeconds, 0, reason: "$odd");
+    }
+
+    final saved = AppSettings.fromJson(
+      (earlier..crossfadeSeconds = 6).toJson(),
+      defaultDownloadDirectory: "/m",
+    );
+    expect(saved.crossfadeSeconds, 6);
   });
 
   test("the music source defaults to YouTube Music, and is kept", () {

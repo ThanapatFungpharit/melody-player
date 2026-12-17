@@ -325,9 +325,9 @@ each track plays), while the equalizer is a preference over every track (its
 tone), applied as a decoder effect. `LoudnessNormalizer` is a background
 measurement service with a cache; `AudioAdjustments` holds the listener's
 equalizer and offsets in `ApplicationStore`. They meet only in the chain
-above. Settings shows them together, under Sound, in two groups: Loudness
+above. Settings shows them together, under Sound, in groups: Loudness
 (normalization, its target, and a pointer to the per-track Adjust loudness)
-and Equalizer.
+and Equalizer, with Between tracks (crossfade) between them.
 
 The equalizer is a ten-band curve (31 Hz to 16 kHz) the app owns.
 `AudioEngine.setEqualizer` applies it to the active and preparing decoders and
@@ -337,6 +337,38 @@ its center frequency (interpolated on a log scale, clamped to the device's
 range). The effect is switched off while the curve is flat or the equalizer is
 off, so that playback takes the same path as before. Elsewhere it is remembered
 but does nothing (see [platform support](platform-support.md)).
+
+Crossfade (Settings → Sound, off by default) replaces the gapless handoff
+with a fade, using a second decoder because just_audio plays one source at a
+time. `AudioEngine.setCrossfade` takes the length, up to 12 seconds, and the
+boundary planner that schedules gain changes also plans the fade:
+
+- **Preparing.** `AudioEngine.crossfadePrepareLead` (5 s) before the fade, a
+  new decoder loads the next row alone, silent, with the equalizer applied. A
+  row that fails to load, or is not ready in time, keeps the gapless handoff.
+- **Starting.** The fade lasts the chosen length, but never more than half of
+  either track, and it ends `crossfadeTail` (100 ms) before the outgoing track
+  does, so the old decoder's own transition never sounds. A fade shorter than
+  half a second is not worth it, so that transition stays gapless. At the
+  start the incoming decoder becomes the active one, as in a gapless
+  transition: the generation moves to the next odd number, the track change
+  and load events go out, system controls show the new track, and the window
+  of upcoming rows is appended to the new decoder.
+- **Fading.** The outgoing decoder keeps playing, no longer active, while the
+  engine sets both levels every 50 ms on equal-power curves (sine and cosine),
+  each from its own row's gain and the listener's volume through the same
+  `_level` chain as above. So normalization, offsets, and volume changes still
+  apply mid-fade, and the outgoing track keeps its own gain to the end.
+- **Ending.** The fade ends when it completes, and early on pause, seek, a
+  selection, Next or Previous from any source, Stop, or an audio
+  interruption: the outgoing decoder stops and is released, and the incoming
+  track jumps to its full level. Only one fade runs at a time.
+
+Some transitions always stay gapless: repeat track (the decoder loops), the
+last row of a queue that does not repeat, and a row that is not the one right
+after the playing row. The sleep timer's "end of track" holds crossfade off
+while it waits (`PlaybackController.holdCrossfade`), because a fade would
+start the next track before the pause lands.
 
 Shuffle is a one-time in-place reorder of the whole queue: the current track
 moves to the top and stays current, and every other row follows it, whether it
@@ -734,6 +766,9 @@ isolate. Both are bounded by the size of the databases, not by the music.
 - Physical-device tests of the decoder window: gapless transitions with rows
   appended and removed on ExoPlayer and mpv, and playback continuing while the
   app is backgrounded on Android.
+- Physical-device tests of crossfade: two decoders at once under audio focus
+  and the loudness and equalizer effects on Android, mpv's volume curve during
+  a fade on Windows and Linux, and AVPlayer on macOS.
 - Physical-device lifecycle tests for background playback, notification
   reattachment, and interpreter reuse on Android.
 - macOS bundles copy FFmpeg into `Contents/Resources/ffmpeg` after
