@@ -161,6 +161,7 @@ class AppSettings {
     this.lowPowerMode = LowPowerSetting.automatic,
     this.lowPowerLimitDownloads = true,
     this.lowPowerDeferAnalysis = true,
+    this.autoplaySuggestions = true,
   });
 
   String downloadDirectory;
@@ -197,6 +198,10 @@ class AppSettings {
   /// Whether Low Power Mode leaves the library's loudness measurements for
   /// later, measuring only what plays next.
   bool lowPowerDeferAnalysis;
+
+  /// Whether songs suggested from what just played follow when the queue
+  /// runs out (`application/autoplay.dart`).
+  bool autoplaySuggestions;
 
   DownloadFormat get downloadFormat => DownloadFormat.parse(audioFormat);
 
@@ -254,6 +259,10 @@ class AppSettings {
         data["low_power_defer_analysis"],
         defaults.lowPowerDeferAnalysis,
       ),
+      autoplaySuggestions: _bool(
+        data["autoplay_suggestions"],
+        defaults.autoplaySuggestions,
+      ),
     );
   }
 
@@ -276,6 +285,7 @@ class AppSettings {
     "low_power_mode": lowPowerMode.id,
     "low_power_limit_downloads": lowPowerLimitDownloads,
     "low_power_defer_analysis": lowPowerDeferAnalysis,
+    "autoplay_suggestions": autoplaySuggestions,
   };
 
   AppSettings copy() => AppSettings.fromJson(

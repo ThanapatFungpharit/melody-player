@@ -198,6 +198,7 @@ them to the playback controller.
 | Listens waiting for ListenBrainz, its token | `Scrobbler` (`application/scrobbling.dart`), in the `scrobble_queue` table and the `scrobbling` state row | Receives finished listens only; nothing in playback waits for it |
 | Equalizer, track and album gain offsets | `AudioAdjustments` (`application/audio_adjustments.dart`): `equalizer` and `album_gains` state rows, a track's `gain_db` in its details | `PlaybackController` folds offsets and equalizer headroom into each row's gain; `AudioEngine.setEqualizer` applies the curve (Android) |
 | Loudness measurements and normalization gains | `LoudnessNormalizer` (`application/loudness.dart`), cached in `cache/loudness.json` by track ID with the file's size and modification time | FFmpeg's `ebur128` filter measures integrated loudness and true peak (`core/loudness.dart`), one file at a time in its own process, from 10 seconds after launch, for new tracks, and for what plays next; a file whose size or time changed is hashed first (its audio packets, with FFmpeg's `streamhash`, no decoding), so a rewrite of only tags, lyrics, or cover art keeps its measurement and only new audio is measured again; a corrupted or unsupported one is recorded so it is not retried until it changes; each `AudioQueueItem` carries its gain, which the engine multiplies with the volume |
+| Suggested songs autoplay queued and still caches, songs it already picked | `AutoplayController` (`application/autoplay.dart`), in the `autoplay` state row | Only appends to the queue through `PlaybackController`; downloads through `DownloadCoordinator` like any other song and removes its overflow through `LibraryService.deleteTrack` |
 | `.lrc` files beside library audio | Read by `LyricsLibrary`; no longer written | Melody's old ones (marked `[re:Melody]`) are removed when that pass finds the audio carries the lyrics; a user's `.lrc` is never changed; deleting or replacing the audio removes it; imports copy a `.lrc` beside the original |
 
 Earlier releases kept the application's state in `state.db`. The next launch moves
@@ -348,6 +349,23 @@ command made meanwhile supersedes the request. Next, Previous, repeat, persisten
 the queue view then follow that visible order. Playlist order is separately
 authoritative in `MusicManager`; reordering a playlist never replaces the
 active queue.
+
+Autoplay (`application/autoplay.dart`, on by default, **Settings → Music source
+and access**) keeps the music going when the queue runs out. While the last row
+plays with repeat off, it asks the music source for songs like the current one
+and up to three before it (then the recently played list), downloads the first
+one that is new, and appends it, so the engine plays it gaplessly. If the queue
+already ran out (the last row finished, or Next was pressed on it), the appended
+row plays at once. Rows the listener adds while a suggestion waits go before it.
+A song is new when it is not in the queue, not among the last 100 plays, and not
+among the last 200 songs autoplay picked. Melody has no streaming, so a
+suggestion is a library track: songs that were already in the library play
+without a download, and downloaded ones are cached. The cache keeps the newest
+10 and deletes older ones through `LibraryService.deleteTrack` (taking them out
+of the queue first), except a song that is favorited, in a playlist, playing,
+or still to come. Turning autoplay off empties the cache the same way. Local
+files and repeat modes never trigger it, and a failed lookup or download is
+reported once until one succeeds.
 
 ### Downloads
 
@@ -504,6 +522,9 @@ outcome and again at the next launch if the process ended first:
   atomically; an interrupted write is removed by the next prune.
 - **Runtime packages.** The worker's updater keeps the current and previous
   release of each package and removes its own interrupted downloads.
+- **Autoplay suggestions.** At most 10 songs autoplay downloaded are kept
+  (see Playback); the rest are deleted five seconds after launch and after
+  each new one.
 - **Databases.** History lists are capped (250 downloads, 100 plays, 20
   searches, 200,000 listens, 10,000 listens waiting per scrobbling service,
   oldest first), deleted tracks take their rows (listens included) with them, and a database whose
