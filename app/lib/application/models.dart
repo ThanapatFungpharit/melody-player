@@ -139,6 +139,10 @@ const maxGainOffsetDb = 12.0;
 /// Loudness normalization targets in LUFS, loudest first.
 const loudnessTargetChoices = [-11, -14, -16, -18, -23];
 
+/// Crossfade lengths offered in Settings, in seconds; 0 keeps the gapless
+/// handoff between tracks.
+const crossfadeSecondsChoices = [0, 2, 4, 6, 8, 10, 12];
+
 class AppSettings {
   AppSettings({
     required this.downloadDirectory,
@@ -157,10 +161,12 @@ class AppSettings {
     this.downloadHistoryDays = 30,
     this.normalizeLoudness = true,
     this.loudnessTarget = -14,
+    this.crossfadeSeconds = 0,
     this.musicSource = MusicSource.youtubeMusic,
     this.lowPowerMode = LowPowerSetting.automatic,
     this.lowPowerLimitDownloads = true,
     this.lowPowerDeferAnalysis = true,
+    this.autoplaySuggestions = true,
   });
 
   String downloadDirectory;
@@ -185,6 +191,11 @@ class AppSettings {
   /// [loudnessTargetChoices].
   int loudnessTarget;
 
+  /// How many seconds the playing track fades into the next one; one of
+  /// [crossfadeSecondsChoices]. 0 (the default) plays tracks back to back
+  /// with no gap.
+  int crossfadeSeconds;
+
   /// Where search, playlists, recommendations, and new downloads come from.
   MusicSource musicSource;
 
@@ -197,6 +208,10 @@ class AppSettings {
   /// Whether Low Power Mode leaves the library's loudness measurements for
   /// later, measuring only what plays next.
   bool lowPowerDeferAnalysis;
+
+  /// Whether songs suggested from what just played follow when the queue
+  /// runs out (`application/autoplay.dart`).
+  bool autoplaySuggestions;
 
   DownloadFormat get downloadFormat => DownloadFormat.parse(audioFormat);
 
@@ -244,6 +259,11 @@ class AppSettings {
         final int target when loudnessTargetChoices.contains(target) => target,
         _ => defaults.loudnessTarget,
       },
+      crossfadeSeconds: switch (data["crossfade_seconds"]) {
+        final int seconds when crossfadeSecondsChoices.contains(seconds) =>
+          seconds,
+        _ => defaults.crossfadeSeconds,
+      },
       musicSource: MusicSource.parse(data["music_source"]),
       lowPowerMode: LowPowerSetting.parse(data["low_power_mode"]),
       lowPowerLimitDownloads: _bool(
@@ -253,6 +273,10 @@ class AppSettings {
       lowPowerDeferAnalysis: _bool(
         data["low_power_defer_analysis"],
         defaults.lowPowerDeferAnalysis,
+      ),
+      autoplaySuggestions: _bool(
+        data["autoplay_suggestions"],
+        defaults.autoplaySuggestions,
       ),
     );
   }
@@ -272,10 +296,12 @@ class AppSettings {
     "download_history_days": downloadHistoryDays,
     "normalize_loudness": normalizeLoudness,
     "loudness_target": loudnessTarget,
+    "crossfade_seconds": crossfadeSeconds,
     "music_source": musicSource.id,
     "low_power_mode": lowPowerMode.id,
     "low_power_limit_downloads": lowPowerLimitDownloads,
     "low_power_defer_analysis": lowPowerDeferAnalysis,
+    "autoplay_suggestions": autoplaySuggestions,
   };
 
   AppSettings copy() => AppSettings.fromJson(

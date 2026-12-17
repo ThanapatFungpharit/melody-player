@@ -10,6 +10,7 @@ import "package:flutter_media_session/flutter_media_session.dart";
 import "package:flutter_test/flutter_test.dart";
 import "package:melody_audio/melody_audio.dart" show AudioEngineSnapshot;
 import "package:melody/ui/app_state.dart";
+import "package:melody/application/smart_playlists.dart";
 import "package:melody/ui/controllers/playlists_controller.dart";
 import "package:melody/services.dart";
 import "package:melody/application/downloads.dart";
@@ -846,6 +847,92 @@ void main() {
       app.openPanel(panel);
       await shoot(tester, "desktop_${panel.name}");
     }
+  });
+
+  testWidgets("a smart playlist is made from its dialog and follows its "
+      "rules", (tester) async {
+    final app = await pumpShell(
+      tester,
+      mobile: false,
+      size: const Size(1540, 960),
+    );
+    app.navigate(3);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text("Smart playlist"));
+    await tester.pumpAndSettle();
+    expect(find.text("New smart playlist"), findsOneWidget);
+    // The first template names the playlist and fills in the rules.
+    expect(find.text("Most played this month"), findsWidgets);
+    await tester.tap(find.byType(DropdownButtonFormField<int>).last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text("Every matching track").last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text("Create"));
+    await tester.pumpAndSettle();
+    final id = app.playlists.selectedPlaylistId!;
+    expect(PlaylistsController.isSmart(id), isTrue);
+    final saved = app.playlists.smartPlaylist(id)!;
+    expect(saved.name, "Most played this month");
+    expect(saved.rules.playedWithinDays, 30);
+    expect(saved.rules.trackLimit, 0);
+    expect(find.text("SMART PLAYLIST"), findsOneWidget);
+    expect(find.text("Edit rules"), findsOneWidget);
+    expect(find.text("Add tracks"), findsNothing);
+    await shoot(tester, "desktop_smart_playlist");
+
+    // Rules that need no listens show every library track at once.
+    app.playlists.updateSmart(
+      id,
+      name: "Newest",
+      rules: const SmartPlaylistRules(order: SmartPlaylistOrder.recentlyAdded),
+    );
+    await tester.pumpAndSettle();
+    final newest = app.services.manager.listTracks();
+    expect(app.playlists.playlist(id).trackIds, [
+      for (final track in newest) track.id,
+    ]);
+    expect(find.text(newest.first.displayTitle), findsWidgets);
+    // Its order is the rules', so nothing reorders it.
+    app.playlists.reorder(id, 0, 2);
+    expect(app.playlists.playlist(id).trackIds.first, newest.first.id);
+    expect(() => app.playlists.addTrack(id, newest.first.id), throwsStateError);
+
+    app.playlists.delete(id);
+    await tester.pumpAndSettle();
+    expect(app.playlists.exists(id), isFalse);
+    expect(app.smartPlaylists.list(), isEmpty);
+  });
+
+  testWidgets("mobile shows a smart playlist and offers a new one", (
+    tester,
+  ) async {
+    final app = await pumpShell(
+      tester,
+      mobile: true,
+      size: const Size(390, 844),
+    );
+    app.navigate(3);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip("Actions for Playlist actions"));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text("New smart playlist"));
+    await tester.pumpAndSettle();
+    // The dialog's rules fit a phone; it scrolls if they don't.
+    expect(find.text("Start from"), findsOneWidget);
+    await shoot(tester, "mobile_smart_playlist_dialog");
+    await tester.tap(find.text("Cancel"));
+    await tester.pumpAndSettle();
+    expect(app.smartPlaylists.list(), isEmpty);
+    final id = app.playlists.createSmart(
+      "Newest",
+      const SmartPlaylistRules(order: SmartPlaylistOrder.recentlyAdded),
+    );
+    await tester.pumpAndSettle();
+    expect(app.playlists.selectedPlaylistId, id);
+    expect(find.text("Newest"), findsWidgets);
+    expect(find.textContaining("recently added first"), findsOneWidget);
+    expect(find.textContaining("Drag a track to reorder"), findsNothing);
+    await shoot(tester, "mobile_smart_playlist");
   });
 
   testWidgets("Stop is offered only while something is loaded", (tester) async {

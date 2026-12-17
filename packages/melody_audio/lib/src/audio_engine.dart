@@ -1,5 +1,5 @@
 import "dart:async";
-import "dart:math" show ln10, log, max, min, pow;
+import "dart:math" show cos, ln10, log, max, min, pi, pow, sin;
 
 import "package:audio_session/audio_session.dart";
 import "package:flutter/foundation.dart";
@@ -168,6 +168,48 @@ class _NativeRow {
 
   bool sameMedia(_NativeRow other) =>
       trackId == other.trackId && source == other.source;
+
+  /// The same media from the same queue row.
+  bool sameRow(_NativeRow other) =>
+      queueIndex == other.queueIndex && sameMedia(other);
+}
+
+/// The next row's decoder, loaded silent and paused, waiting for its
+/// crossfade to start.
+class _IncomingDecoder {
+  _IncomingDecoder(this.player, this.row);
+
+  final AudioPlayer player;
+  final _NativeRow row;
+  bool loaded = false;
+
+  /// The incoming track's length, once loaded; null when the decoder does
+  /// not know it.
+  Duration? duration;
+}
+
+/// The previous track fading out under the one now playing.
+class _CrossfadeInProgress {
+  _CrossfadeInProgress({
+    required this.outgoingPlayer,
+    required this.outgoingGain,
+    required this.length,
+  });
+
+  final AudioPlayer outgoingPlayer;
+
+  /// The outgoing track's normalization gain, which its fade scales down.
+  final double outgoingGain;
+  final Duration length;
+  final Stopwatch elapsed = Stopwatch()..start();
+  Timer? ticker;
+
+  /// How far through the fade it is, from 0 to 1.
+  double get progress => length <= Duration.zero
+      ? 1
+      : (elapsed.elapsedMicroseconds / length.inMicroseconds)
+            .clamp(0.0, 1.0)
+            .toDouble();
 }
 
 /// Process-scoped player shared by the app and the system media session.
@@ -251,6 +293,21 @@ class AudioEngine {
 
   /// The decoder [_continueQueue] is moving on, so it runs once for it.
   AudioPlayer? _continuing;
+
+  /// How long an automatic transition overlaps the two tracks; zero keeps
+  /// the gapless handoff.
+  Duration _crossfade = Duration.zero;
+
+  /// The next row's decoder, prepared before its crossfade starts.
+  _IncomingDecoder? _incomingDecoder;
+
+  /// The fade running right now, if any. [_player] is already the incoming
+  /// track's decoder while the outgoing one fades under it.
+  _CrossfadeInProgress? _crossfadeInProgress;
+
+  /// A row whose transition stays gapless: its decoder failed to load, or
+  /// too little of the outgoing track was left to fade.
+  _NativeRow? _gaplessRow;
 
   /// The listener has been told the queue finished. Edits wait for the next
   /// Play or Next: appending to a finished media_kit decoder starts the new
@@ -415,6 +472,9 @@ class AudioEngine {
     _loadToken++;
     _pendingSeekPosition = null;
     _playbackWanted = false;
+    _discardIncoming();
+    _endCrossfade(replan: false);
+    _gaplessRow = null;
     final player = _player;
     final preparing = _preparingPlayer;
     _player = null;
@@ -471,6 +531,7 @@ class AudioEngine {
   /// Starts playback. A positive [position] seeks first; zero keeps the
   /// position a preparing selection was requested at.
   Future<void> play({Duration position = Duration.zero}) async {
+    if (position > Duration.zero) _endCrossfade();
     _endHold();
     _playbackWanted = true;
     _retainPlayback();
@@ -492,6 +553,7 @@ class AudioEngine {
 
   Future<void> pause() async {
     _playbackWanted = false;
+    _endCrossfade();
     await _player?.pause();
   }
 
@@ -504,6 +566,9 @@ class AudioEngine {
   void interruption(AudioInterruptionEvent event) {
     if (event.type == AudioInterruptionType.duck) return;
     if (event.begin) {
+      // The outgoing track stops with the interruption rather than coming
+      // back in the middle of its fade.
+      _endCrossfade();
       _interrupted = event.type == AudioInterruptionType.pause;
       if (!_interrupted) _heldStart = null;
       return;
@@ -523,6 +588,7 @@ class AudioEngine {
   }
 
   Future<void> seek(Duration position) async {
+    _endCrossfade();
     final player = _player;
     if (_preparingPlayer != null) {
       _pendingSeekPosition = position;
@@ -536,8 +602,13 @@ class AudioEngine {
   void setVolume(double value) {
     _volume = value.clamp(0, 1).toDouble();
     _cancelRamp();
-    // Nearing a transition, the next track's level is the one to keep.
-    _setPlayerVolume(_level(_boundaryGain ?? _gain));
+    if (_crossfadeInProgress != null) {
+      // Both tracks follow the new volume from their place in the fade.
+      _tickCrossfade();
+    } else {
+      // Nearing a transition, the next track's level is the one to keep.
+      _setPlayerVolume(_level(_boundaryGain ?? _gain));
+    }
     final preparing = _preparingPlayer;
     if (preparing != null && !identical(preparing, _player)) {
       _sendVolume(preparing, _level(_preparingGain));
@@ -560,6 +631,11 @@ class AudioEngine {
   void _applyGain(double gain, {required bool fade}) {
     _gain = _clampGain(gain);
     _boundaryGain = null;
+    if (_crossfadeInProgress != null) {
+      // The fade reaches the new gain on its own.
+      _tickCrossfade();
+      return;
+    }
     final to = _level(_gain);
     if (fade) {
       _rampVolume(to, gainRamp, const Duration(milliseconds: 50));
@@ -610,6 +686,8 @@ class AudioEngine {
   /// (a pause or seek near the end) is undone.
   void _planBoundary() {
     _cancelBoundaryTimer();
+    // The fade sets both levels until it ends, and replans then.
+    if (_crossfadeInProgress != null) return;
     final player = _player;
     final duration = player?.duration;
     final active =
@@ -629,6 +707,9 @@ class AudioEngine {
       _cancelRamp();
       _setPlayerVolume(_level(_gain));
     }
+    // A crossfade takes the next row from its own decoder, which starts at
+    // its own level, so the boundary needs no approach.
+    if (active && _planCrossfade(player, duration)) return;
     if (!active || next == null) return;
     // A louder next track switches at the boundary; a quieter one is
     // reached by then.
@@ -688,6 +769,280 @@ class AudioEngine {
         _playerError(player, error);
       }),
     );
+  }
+
+  // -- crossfade -----------------------------------------------------------
+
+  /// The longest crossfade a listener can choose.
+  static const maxCrossfade = Duration(seconds: 12);
+
+  /// A fade shorter than this is not worth a second decoder: the transition
+  /// stays gapless.
+  static const minimumCrossfade = Duration(milliseconds: 500);
+
+  /// How long before its fade the next row's decoder is loaded, so it is
+  /// ready on time even from a slow disk.
+  static const crossfadePrepareLead = Duration(seconds: 5);
+
+  /// The fade ends this far before the outgoing track's own end, so its
+  /// decoder never reaches its gapless handoff audibly.
+  static const crossfadeTail = Duration(milliseconds: 100);
+  static const _crossfadeStep = Duration(milliseconds: 50);
+
+  /// How long automatic transitions overlap the outgoing and incoming
+  /// tracks. Zero, the default, keeps the gapless handoff.
+  Duration get crossfade => _crossfade;
+
+  /// Whether a crossfade is fading one track into the next right now.
+  bool get crossfading => _crossfadeInProgress != null;
+
+  /// Sets how long automatic transitions overlap, up to [maxCrossfade].
+  ///
+  /// A crossfade happens only where the decoder would otherwise move on by
+  /// itself: Next, Previous, a selection, a seek, or a pause end a fade
+  /// where it stands, and repeating one track stays gapless. Each fade is
+  /// at most half of either track, so short tracks still play mostly alone.
+  void setCrossfade(Duration duration) {
+    final clamped = duration < Duration.zero
+        ? Duration.zero
+        : duration > maxCrossfade
+        ? maxCrossfade
+        : duration;
+    if (clamped == _crossfade) return;
+    _crossfade = clamped;
+    _gaplessRow = null;
+    if (clamped == Duration.zero) _discardIncoming();
+    _planBoundary();
+  }
+
+  /// The row a crossfade would bring in after the playing one, or null when
+  /// this transition stays gapless.
+  _NativeRow? _crossfadeRow(AudioPlayer player) {
+    if (_crossfade == Duration.zero ||
+        _queueFinished ||
+        _preparingPlayer != null ||
+        player.loopMode == LoopMode.one) {
+      return null;
+    }
+    final next = player.nextIndex;
+    final current = player.currentIndex;
+    if (next == null ||
+        current == null ||
+        next != current + 1 ||
+        next >= _rows.length) {
+      return null;
+    }
+    return _rows[next];
+  }
+
+  /// How long the fade into the next row lasts: the listener's choice, but
+  /// no more than half of either track.
+  Duration _crossfadeLength(Duration outgoing, Duration? incoming) {
+    var length = _crossfade;
+    if (outgoing ~/ 2 < length) length = outgoing ~/ 2;
+    if (incoming != null && incoming ~/ 2 < length) length = incoming ~/ 2;
+    return length;
+  }
+
+  /// Plans the crossfade into the next row from the playhead: loads its
+  /// decoder [crossfadePrepareLead] ahead and starts the fade on time.
+  /// Returns false when this transition stays gapless.
+  bool _planCrossfade(AudioPlayer player, Duration duration) {
+    final next = _crossfadeRow(player);
+    final incoming = _incomingDecoder;
+    if (incoming != null && (next == null || !incoming.row.sameRow(next))) {
+      // An edit changed what comes next.
+      _discardIncoming();
+    }
+    if (next == null) return false;
+    if (_gaplessRow case final gapless? when gapless.sameRow(next)) {
+      return false;
+    }
+    final prepared = _incomingDecoder;
+    final length = _crossfadeLength(duration, prepared?.duration);
+    if (length < minimumCrossfade) return false;
+    final remaining = duration - player.position;
+    final untilFade = remaining - length;
+    if (prepared == null) {
+      final untilPrepare = untilFade - crossfadePrepareLead;
+      if (untilPrepare > Duration.zero) {
+        _boundaryTimer = Timer(untilPrepare, _planBoundary);
+      } else {
+        _prepareIncoming(next);
+      }
+      return true;
+    }
+    // Its load replans when it finishes.
+    if (!prepared.loaded) return true;
+    if (remaining - crossfadeTail < minimumCrossfade) {
+      // Too late to fade (a seek into the last moment): hand over gaplessly.
+      _discardIncoming();
+      _gaplessRow = next;
+      return false;
+    }
+    _boundaryTimer = Timer(
+      untilFade.isNegative ? Duration.zero : untilFade,
+      () => _beginCrossfade(player),
+    );
+    return true;
+  }
+
+  /// Loads [row] into a silent, paused decoder for its crossfade.
+  void _prepareIncoming(_NativeRow row) {
+    final player = _newPlayer();
+    final incoming = _IncomingDecoder(player, row);
+    _incomingDecoder = incoming;
+    unawaited(() async {
+      try {
+        await _applyLevel(player, 0);
+        final duration = await player
+            .setAudioSources(
+              [AudioSource.file(row.source)],
+              initialIndex: 0,
+              initialPosition: Duration.zero,
+            )
+            .timeout(const Duration(seconds: 20));
+        if (!identical(_incomingDecoder, incoming)) return;
+        incoming
+          ..duration = duration
+          ..loaded = true;
+        _planBoundary();
+      } catch (error) {
+        if (!identical(_incomingDecoder, incoming)) return;
+        // The handoff stays gapless; the outgoing decoder already holds the
+        // row and reports its failure as usual if it cannot play it either.
+        debugPrint("AudioEngine: the next track could not be prepared: $error");
+        _discardIncoming();
+        _gaplessRow = row;
+        _planBoundary();
+      }
+    }());
+  }
+
+  /// Releases the next row's decoder, if one is prepared.
+  void _discardIncoming() {
+    final incoming = _incomingDecoder;
+    _incomingDecoder = null;
+    if (incoming == null || identical(incoming.player, _player)) return;
+    unawaited(incoming.player.dispose().catchError((Object _) {}));
+  }
+
+  /// Hands playback to the prepared decoder and fades between the two. The
+  /// incoming track becomes the active one at once, as at a gapless
+  /// transition the engine makes by itself, with the next odd generation.
+  void _beginCrossfade(AudioPlayer outgoing) {
+    final incoming = _incomingDecoder;
+    final duration = outgoing.duration;
+    if (outgoing != _player ||
+        !outgoing.playing ||
+        outgoing.processingState != ProcessingState.ready ||
+        _crossfadeInProgress != null ||
+        incoming == null ||
+        !incoming.loaded ||
+        duration == null) {
+      return;
+    }
+    final next = _crossfadeRow(outgoing);
+    if (next == null || !incoming.row.sameRow(next)) {
+      _planBoundary();
+      return;
+    }
+    final remaining = duration - outgoing.position;
+    final wanted = _crossfadeLength(duration, incoming.duration);
+    // Timers can fire early; wait for the edge if it is still far off.
+    if (remaining > wanted + _boundarySlack) {
+      _planBoundary();
+      return;
+    }
+    final length = remaining - crossfadeTail;
+    final queue = _queue;
+    final position = reconcileNativeQueue(
+      queue.length,
+      (row) => queue[row].trackId,
+      next.trackId,
+      next.queueIndex,
+    );
+    if (length < minimumCrossfade || position.activeIndex < 0) {
+      // Too little left, or the row has just left the queue: the decoder's
+      // own transition handles it.
+      _discardIncoming();
+      _gaplessRow = next;
+      _planBoundary();
+      return;
+    }
+    final player = incoming.player;
+    _incomingDecoder = null;
+    _cancelRamp();
+    _cancelBoundary();
+    _cancelProgress();
+    _cancelSubscriptionsSoon();
+    _crossfadeInProgress = _CrossfadeInProgress(
+      outgoingPlayer: outgoing,
+      outgoingGain: _gain,
+      length: length,
+    );
+    _player = player;
+    // The window fills in behind the new row, as after any transition.
+    _rows = [next];
+    _rowSync = Future.value();
+    _rowsStale = false;
+    _playlistIndex = 0;
+    _queueIndex = position.activeIndex;
+    _detachedSuccessor = position.detachedSuccessorIndex;
+    final item = queue[_queueIndex];
+    _activeSource = item.source;
+    _activeTrackId = item.trackId;
+    _generation = _generation.isEven ? _generation + 1 : _generation + 2;
+    _positionBucket = -1;
+    _reportedDuration = null;
+    _reportedErrorGeneration = null;
+    _pendingLoadedGeneration = null;
+    _gain = _clampGain(item.gain);
+    _appliedVolume = 0;
+    _announceTrack(item);
+    _event(AudioTrackChanged(item.trackId, _queueIndex, _generation));
+    _listen(player);
+    _announceLoaded(player, _generation, duration: incoming.duration);
+    _startOrHold(player);
+    final fade = _crossfadeInProgress!;
+    fade.ticker = Timer.periodic(_crossfadeStep, (_) => _tickCrossfade());
+    _tickCrossfade();
+    _syncRowsInBackground(player);
+  }
+
+  /// Sets both decoders' levels for how far the fade has come. The curves
+  /// are equal power, so the overlap keeps the loudness of either track
+  /// instead of dipping in the middle.
+  void _tickCrossfade() {
+    final fade = _crossfadeInProgress;
+    if (fade == null) return;
+    final progress = fade.progress;
+    final angle = progress * pi / 2;
+    _setPlayerVolume(_level(_gain * sin(angle)));
+    _sendVolume(fade.outgoingPlayer, _level(fade.outgoingGain * cos(angle)));
+    if (progress >= 1) _endCrossfade();
+  }
+
+  /// Ends a fade: the outgoing track stops, and the incoming one plays at
+  /// its full level. A fade that runs its course ends here too.
+  void _endCrossfade({bool replan = true}) {
+    final fade = _crossfadeInProgress;
+    if (fade == null) return;
+    _crossfadeInProgress = null;
+    fade.ticker?.cancel();
+    fade.elapsed.stop();
+    final outgoing = fade.outgoingPlayer;
+    unawaited(() async {
+      try {
+        await outgoing.setVolume(0);
+        await outgoing.pause();
+      } catch (_) {
+        // It is released below either way.
+      }
+      await outgoing.dispose().catchError((Object _) {});
+    }());
+    if (_player != null) _setPlayerVolume(_level(_gain));
+    if (replan) _planBoundary();
   }
 
   /// How far normalization may raise a quiet track on this platform, in dB.
@@ -752,7 +1107,12 @@ class AudioEngine {
   Future<void> setEqualizer(EqualizerSettings settings) async {
     if (settings == _equalizer) return;
     _equalizer = settings;
-    for (final player in {?_player, ?_preparingPlayer}) {
+    for (final player in {
+      ?_player,
+      ?_preparingPlayer,
+      ?_incomingDecoder?.player,
+      ?_crossfadeInProgress?.outgoingPlayer,
+    }) {
       await _applyEqualizer(player);
     }
   }
@@ -822,6 +1182,17 @@ class AudioEngine {
     MediaCommand command, {
     Duration? seekPosition,
   }) async {
+    // A transport command other than Play ends a fade where it stands.
+    if (command
+        case MediaCommand.pause ||
+            MediaCommand.stop ||
+            MediaCommand.skipToNext ||
+            MediaCommand.skipToPrevious ||
+            MediaCommand.seekTo ||
+            MediaCommand.rewind ||
+            MediaCommand.fastForward) {
+      _endCrossfade();
+    }
     final player = _player;
     switch (command) {
       case MediaCommand.play:
@@ -938,6 +1309,9 @@ class AudioEngine {
   }) async {
     final token = ++_loadToken;
     _pendingSeekPosition = null;
+    _discardIncoming();
+    _endCrossfade(replan: false);
+    _gaplessRow = null;
     _playbackWanted = autoplay;
     if (autoplay) _retainPlayback();
     final candidate = _newPlayer();
@@ -1208,6 +1582,8 @@ class AudioEngine {
     _positionBucket = -1;
     _reportedDuration = null;
     _reportedErrorGeneration = null;
+    // A later lap of a repeated queue may fade into the same row again.
+    _gaplessRow = null;
     _pendingLoadedGeneration = _generation;
     // The new track starts at its own level straight away.
     _applyGain(item.gain, fade: false);

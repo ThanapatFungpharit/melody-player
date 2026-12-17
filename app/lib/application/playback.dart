@@ -201,6 +201,8 @@ class PlaybackController {
     muted = settings.muted;
     previousVolume = settings.previousVolume;
     _applyVolume();
+    _crossfadeSeconds = settings.crossfadeSeconds;
+    _applyCrossfade();
     if (!listEquals(queue.items, originalItems)) _persist();
     _loudnessSubscription = loudness?.changes.listen(_loudnessChanged);
     // An offset or the equalizer's headroom moves the playing track too,
@@ -236,6 +238,7 @@ class PlaybackController {
   late int previousVolume;
   bool _playing = false;
   bool _sourceLoaded = false;
+  bool _endOfQueueReached = false;
 
   /// Moves with every selection and transport command, so a Play request that
   /// is still downloading can tell the listener has moved on.
@@ -274,6 +277,16 @@ class PlaybackController {
   bool get loading => _playerLoading;
   String? get currentTrackId => queue.current;
   bool get mediaSessionActive => _mediaSessionActive;
+
+  /// Whether the queue ran out: its last row finished playing, or Next was
+  /// pressed on it, and nothing has been played, selected, or sought since.
+  /// Rows added now wait for Play or Next (see the architecture notes), so
+  /// whoever adds them decides whether to move on.
+  bool get endOfQueueReached => _endOfQueueReached;
+
+  /// Moves with every selection and transport command; a request remembered
+  /// with it is still the listener's latest while it stays the same.
+  int get requestGeneration => _requestGeneration;
 
   /// Whether a queue row is selected.
   bool get hasMedia => currentTrackId != null;
@@ -381,6 +394,7 @@ class PlaybackController {
 
   void toggle() {
     _requestGeneration++;
+    _endOfQueueReached = false;
     if (!hasMedia) {
       final tracks = manager.listTracks();
       if (tracks.isNotEmpty) {
@@ -435,6 +449,7 @@ class PlaybackController {
     }
     _playing = false;
     positionMs = 0;
+    _endOfQueueReached = true;
     _persist();
     _notify(PlaybackChange.track);
   }
@@ -466,6 +481,7 @@ class PlaybackController {
 
   /// Forgets the loaded source and its position.
   void _resetSource() {
+    _endOfQueueReached = false;
     _sourceLoaded = false;
     _playing = false;
     _mediaSessionActive = false;
@@ -474,6 +490,7 @@ class PlaybackController {
   }
 
   void seek(int position) {
+    _endOfQueueReached = false;
     positionMs = _clampPosition(position);
     if (!_sourceLoaded) {
       // A restored queue keeps its resume position until the source loads.
@@ -494,6 +511,7 @@ class PlaybackController {
       return;
     }
     if (!hasMedia) return;
+    _endOfQueueReached = false;
     if (_playerLoading || !_sourceLoaded) {
       // Toggle carries the new position into the pending or reloaded source.
       seek(position);
@@ -720,8 +738,42 @@ class PlaybackController {
     previousVolume = settings.previousVolume;
     muted = settings.muted;
     _applyVolume();
+    setCrossfadeSeconds(settings.crossfadeSeconds);
     _notify(PlaybackChange.volume);
   }
+
+  int _crossfadeSeconds = 0;
+  bool _crossfadeHeld = false;
+
+  /// How many seconds tracks fade into each other, from Settings.
+  int get crossfadeSeconds => _crossfadeSeconds;
+
+  /// Whether tracks currently fade into each other; false while the
+  /// setting is off or [holdCrossfade] keeps the handoff gapless.
+  bool get crossfading => _crossfadeSeconds > 0 && !_crossfadeHeld;
+
+  /// Changes how many seconds tracks fade into each other; 0 plays them
+  /// back to back with no gap.
+  void setCrossfadeSeconds(int seconds) {
+    final clamped = seconds.clamp(0, crossfadeSecondsChoices.last);
+    if (clamped == _crossfadeSeconds) return;
+    _crossfadeSeconds = clamped;
+    _applyCrossfade();
+  }
+
+  /// Keeps the gapless handoff while [held], whatever the setting says.
+  ///
+  /// The sleep timer holds it while it waits for the end of a track: a fade
+  /// would start the next track before the pause lands.
+  void holdCrossfade(bool held) {
+    if (held == _crossfadeHeld) return;
+    _crossfadeHeld = held;
+    _applyCrossfade();
+  }
+
+  void _applyCrossfade() => backend.setCrossfade(
+    Duration(seconds: crossfading ? _crossfadeSeconds : 0),
+  );
 
   // -- decoder callbacks ---------------------------------------------------
 
@@ -781,6 +833,7 @@ class PlaybackController {
     // The native engine already applied repeat and queue policy; completion
     // arrives only when it found no next item.
     _playing = false;
+    _endOfQueueReached = true;
     positionMs = durationMs;
     _persist();
     _notify();
@@ -794,6 +847,7 @@ class PlaybackController {
     final selected = _rowOf(trackId, index);
     if (selected < 0) return;
     queue.select(selected);
+    _endOfQueueReached = false;
     // The engine already applied the gain it was given for this row.
     final sent =
         index >= 0 &&
@@ -992,6 +1046,7 @@ class PlaybackController {
   }) {
     // Fails here, with its reason, when the selected track cannot be played.
     manager.trackPath(trackId);
+    _endOfQueueReached = false;
     _heldGain = null;
     final items = _queueItems();
     // The selected row, not the first copy: the queue may repeat a track.

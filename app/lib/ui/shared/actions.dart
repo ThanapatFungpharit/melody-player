@@ -216,6 +216,36 @@ List<MenuAction> playlistTrackActions(
       enabled: index < playlist.trackIds.length - 1,
     ),
   ];
+  // A smart playlist follows its rules: a track has no place of its own to
+  // move to, and leaves only when the rules no longer choose it.
+  if (PlaylistsController.isSmart(playlist.id)) {
+    return [
+      MenuAction(
+        "Play next",
+        Icons.queue_play_next_rounded,
+        () => app.playback.addNext(track.id),
+      ),
+      MenuAction(
+        "Add to queue",
+        Icons.add_to_queue_rounded,
+        () => app.playback.addLast(track.id),
+      ),
+      MenuAction(
+        details.favorite ? "Remove favorite" : "Favorite",
+        details.favorite
+            ? Icons.heart_broken_outlined
+            : Icons.favorite_border_rounded,
+        () => app.toggleFavorite(track.id),
+      ),
+      _addToPlaylist(context, app, track),
+      MenuAction(
+        "View details",
+        Icons.info_outline_rounded,
+        () => showTrackDetailsDialog(context, app, track),
+      ),
+      ?_copyLink(app, track),
+    ];
+  }
   // Favorites follows the favorite marks: a track leaves it by being
   // unfavorited.
   if (PlaylistsController.isFavorites(playlist.id)) {
@@ -415,13 +445,25 @@ List<MenuAction> playlistActions(
     Icons.ios_share_rounded,
     () => exportPlaylist(app, playlist),
   ),
+  // A smart playlist's name and rules change together.
+  if (PlaylistsController.isSmart(playlist.id))
+    MenuAction(
+      "Edit smart playlist",
+      Icons.tune_rounded,
+      () => showSmartPlaylistDialog(
+        context,
+        app,
+        existing: app.playlists.smartPlaylist(playlist.id),
+      ),
+    ),
   // Favorites belongs to the app; only its tracks' favorite marks change it.
   if (!PlaylistsController.isFavorites(playlist.id)) ...[
-    MenuAction(
-      "Rename playlist",
-      Icons.edit_rounded,
-      () => showRenamePlaylistDialog(context, app, playlist),
-    ),
+    if (!PlaylistsController.isSmart(playlist.id))
+      MenuAction(
+        "Rename playlist",
+        Icons.edit_rounded,
+        () => showRenamePlaylistDialog(context, app, playlist),
+      ),
     MenuAction(
       "Delete playlist",
       Icons.delete_outline_rounded,

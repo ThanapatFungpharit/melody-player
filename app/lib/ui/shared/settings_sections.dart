@@ -3,6 +3,7 @@ import "dart:io";
 import "package:flutter/material.dart";
 
 import "../app_state.dart";
+import "../../application/autoplay.dart";
 import "../../application/models.dart";
 import "../../application/package_runtime.dart";
 import "../../core/media.dart";
@@ -504,7 +505,7 @@ SettingsSection soundSettings(BuildContext context, MelodyApp app) {
   return SettingsSection(
     icon: Icons.graphic_eq_rounded,
     title: "Sound",
-    subtitle: "Even out loudness and shape the tone.",
+    subtitle: "Even out loudness, blend tracks and shape the tone.",
     mobileTitle: "Sound",
     mobileSubtitle: equalizerSummary == null
         ? loudnessSummary
@@ -547,12 +548,41 @@ SettingsSection soundSettings(BuildContext context, MelodyApp app) {
           "normalization on or off.",
         ),
         _sectionDivider,
+        _label(context, "BETWEEN TRACKS"),
+        _dropdown(
+          "Crossfade",
+          "${current.crossfadeSeconds}",
+          [
+            for (final seconds in crossfadeSecondsChoices)
+              ("$seconds", _crossfadeLabel(seconds)),
+          ],
+          (value) => controls.update(
+            (next) => next.crossfadeSeconds = int.parse(value),
+          ),
+          helper: current.crossfadeSeconds == 0
+              ? "Tracks play back to back with no gap, so live albums and "
+                    "DJ mixes flow on."
+              : "The end of each track fades into the start of the next. "
+                    "Short tracks get a shorter fade, and repeating one "
+                    "track never fades.",
+        ),
+        if (current.crossfadeSeconds > 0)
+          _note(
+            context,
+            "Skipping, seeking or pausing during a fade finishes it at "
+            "once. A sleep timer set for the end of a track turns the fade "
+            "off until it pauses.",
+          ),
+        _sectionDivider,
         _label(context, "EQUALIZER"),
         EqualizerControls(adjustments),
       ],
     ),
   );
 }
+
+String _crossfadeLabel(int seconds) =>
+    seconds == 0 ? "Off" : "$seconds seconds";
 
 /// One selectable accent color. The selected one carries a check, so the
 /// choice doesn't rest on color alone, and each names itself in a tooltip.
@@ -820,6 +850,21 @@ SettingsSection youtubeSettings(BuildContext context, MelodyApp app) {
           context,
           Icons.info_outline_rounded,
           _note(context, _regularYoutubeLimits),
+        ),
+        _sectionDivider,
+        _label(context, "AUTOPLAY"),
+        SwitchListTile(
+          value: current.autoplaySuggestions,
+          onChanged: (value) =>
+              controls.update((next) => next.autoplaySuggestions = value),
+          title: const Text("Keep playing suggested songs"),
+          subtitle: Text(
+            "When the queue ends, play songs like the ones you just heard, "
+            "from ${current.musicSource.label}. Melody keeps up to "
+            "${AutoplayController.cachedSuggestionLimit} of them and removes "
+            "older ones unless you favorite them or add them to a playlist.",
+          ),
+          contentPadding: EdgeInsets.zero,
         ),
         _sectionDivider,
         _group([

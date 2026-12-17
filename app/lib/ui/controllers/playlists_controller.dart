@@ -10,6 +10,7 @@ import "../../application/catalog.dart";
 import "../../application/downloads.dart";
 import "../../application/library_service.dart"
     show PlaylistFileEntry, favoritesPlaylistId;
+import "../../application/smart_playlists.dart";
 import "../../core/errors.dart" show publicErrorMessage;
 import "../../core/library/models.dart";
 import "../../core/media.dart";
@@ -74,7 +75,11 @@ class _ImportSession {
 
 /// Playlist view state, management workflows, and remote playlist import.
 class PlaylistsController extends ChangeNotifier {
-  PlaylistsController(this.app);
+  PlaylistsController(this.app) {
+    // Smart playlists change when their rules or the recent plays they count
+    // do; views that list playlists hear of it here.
+    app.smartPlaylists.addListener(notifyListeners);
+  }
 
   final MelodyApp app;
   String? selectedPlaylistId;
@@ -99,6 +104,7 @@ class PlaylistsController extends ChangeNotifier {
   }
 
   void openPlaylist(String playlistId) {
+    if (isSmart(playlistId)) unawaited(_smart.refreshRecentPlays());
     selectedPlaylistId = playlistId;
     trackQuery = "";
     app.navigate(3);
@@ -121,28 +127,59 @@ class PlaylistsController extends ChangeNotifier {
   static bool isFavorites(String playlistId) =>
       playlistId == favoritesPlaylistId;
 
-  bool exists(String playlistId) =>
-      isFavorites(playlistId) || app.services.manager.hasPlaylist(playlistId);
+  /// Whether [playlistId] is a smart playlist, whose tracks follow its rules;
+  /// it is renamed and its rules changed in one dialog, and its order is the
+  /// rules' own.
+  static bool isSmart(String playlistId) => isSmartPlaylistId(playlistId);
+
+  /// Whether [playlistId]'s tracks are chosen by Melody rather than added by
+  /// hand: Favorites and smart playlists.
+  static bool isAutomatic(String playlistId) =>
+      isFavorites(playlistId) || isSmart(playlistId);
+
+  SmartPlaylists get _smart => app.smartPlaylists;
+
+  bool exists(String playlistId) => isFavorites(playlistId)
+      ? true
+      : isSmart(playlistId)
+      ? _smart.exists(playlistId)
+      : app.services.manager.hasPlaylist(playlistId);
 
   Playlist playlist(String playlistId) => isFavorites(playlistId)
       ? app.services.library.favoritesPlaylist()
+      : isSmart(playlistId)
+      ? _smart.playlist(playlistId)
       : app.services.manager.getPlaylist(playlistId);
 
   List<Track> tracks(String playlistId) => isFavorites(playlistId)
       ? app.services.library.favoriteTrackList()
+      : isSmart(playlistId)
+      ? _smart.tracks(playlistId)
       : app.services.manager.playlistTracks(playlistId);
 
-  /// Favorites first, then the user's playlists.
+  /// The saved rules of the smart playlist [playlistId], if it still exists.
+  SmartPlaylist? smartPlaylist(String playlistId) => _smart.find(playlistId);
+
+  /// Favorites first, then smart playlists, then the user's playlists.
   List<Playlist> all() => [
     app.services.library.favoritesPlaylist(),
+    ..._smart.playlists(),
     ...app.services.manager.listPlaylists(),
   ];
+
+  /// The user's own playlists, which tracks can be added to by hand.
+  List<Playlist> editable() => app.services.manager.listPlaylists();
 
   static void _requireEditable(String playlistId) {
     if (isFavorites(playlistId)) {
       throw StateError(
         "Favorites is managed by Melody. Favorite or unfavorite a track to "
         "change it.",
+      );
+    }
+    if (isSmart(playlistId)) {
+      throw StateError(
+        "A smart playlist follows its rules. Edit the rules to change it.",
       );
     }
   }
@@ -161,13 +198,47 @@ class PlaylistsController extends ChangeNotifier {
     return id;
   }
 
+  /// Creates a smart playlist; with [open], the Playlists page then shows it.
+  String createSmart(
+    String name,
+    SmartPlaylistRules rules, {
+    bool open = true,
+  }) {
+    final id = _smart.create(name, rules);
+    if (open) selectedPlaylistId = id;
+    notifyListeners();
+    return id;
+  }
+
+  /// Changes the name and rules of the smart playlist [playlistId].
+  void updateSmart(
+    String playlistId, {
+    required String name,
+    required SmartPlaylistRules rules,
+  }) {
+    _smart.update(playlistId, name: name, rules: rules);
+    notifyListeners();
+  }
+
   void rename(String playlistId, String name) {
+    if (isSmart(playlistId)) {
+      final existing = _smart.find(playlistId);
+      if (existing == null) return;
+      updateSmart(playlistId, name: name, rules: existing.rules);
+      return;
+    }
     _requireEditable(playlistId);
     app.services.manager.renamePlaylist(playlistId, name);
     app.touchLibrary();
   }
 
   void delete(String playlistId) {
+    if (isSmart(playlistId)) {
+      _smart.delete(playlistId);
+      selectedPlaylistId = null;
+      notifyListeners();
+      return;
+    }
     _requireEditable(playlistId);
     app.services.manager.deletePlaylist(playlistId);
     abandonImport(playlistId);
@@ -201,6 +272,8 @@ class PlaylistsController extends ChangeNotifier {
 
   /// Moves a row; [newIndex] is the drop slot, as reorderable lists report.
   void reorder(String playlistId, int oldIndex, int newIndex) {
+    // A smart playlist's order is its rules'.
+    if (isSmart(playlistId)) return;
     final ordered = List.of(playlist(playlistId).trackIds);
     if (oldIndex < 0 || oldIndex >= ordered.length) return;
     final item = ordered.removeAt(oldIndex);
