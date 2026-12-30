@@ -35,44 +35,60 @@ class PlaylistsPage extends StatelessWidget {
       return Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.end,
-            spacing: 8,
-            children: [
-              const Expanded(
-                child: Heading(
-                  "Playlists",
-                  "A collection for every mood and moment.",
+          LayoutBuilder(
+            builder: (context, constraints) {
+              const heading = Heading(
+                "Playlists",
+                "A collection for every mood and moment.",
+              );
+              final actions = [
+                MenuAnchor(
+                  alignmentOffset: const Offset(0, 4),
+                  menuChildren: [
+                    for (final action in importPlaylistActions(context, app))
+                      MenuItemButton(
+                        leadingIcon: Icon(action.icon, size: 19),
+                        onPressed: () =>
+                            unawaited(Future.sync(action.onSelected)),
+                        child: Text(action.label),
+                      ),
+                  ],
+                  builder: (context, menu, _) => OutlinedButton.icon(
+                    onPressed: () => menu.isOpen ? menu.close() : menu.open(),
+                    icon: const Icon(Icons.playlist_add_rounded, size: 20),
+                    label: const Text("Import playlist"),
+                  ),
                 ),
-              ),
-              MenuAnchor(
-                alignmentOffset: const Offset(0, 4),
-                menuChildren: [
-                  for (final action in importPlaylistActions(context, app))
-                    MenuItemButton(
-                      leadingIcon: Icon(action.icon, size: 19),
-                      onPressed: () =>
-                          unawaited(Future.sync(action.onSelected)),
-                      child: Text(action.label),
-                    ),
-                ],
-                builder: (context, menu, _) => OutlinedButton.icon(
-                  onPressed: () => menu.isOpen ? menu.close() : menu.open(),
-                  icon: const Icon(Icons.playlist_add_rounded, size: 20),
-                  label: const Text("Import playlist"),
+                OutlinedButton.icon(
+                  onPressed: () => showSmartPlaylistDialog(context, app),
+                  icon: const Icon(Icons.auto_awesome_rounded, size: 20),
+                  label: const Text("Smart playlist"),
                 ),
-              ),
-              OutlinedButton.icon(
-                onPressed: () => showSmartPlaylistDialog(context, app),
-                icon: const Icon(Icons.auto_awesome_rounded, size: 20),
-                label: const Text("Smart playlist"),
-              ),
-              PrimaryButton(
-                "New playlist",
-                Icons.add_rounded,
-                () => showCreatePlaylistDialog(context, app),
-              ),
-            ],
+                PrimaryButton(
+                  "New playlist",
+                  Icons.add_rounded,
+                  () => showCreatePlaylistDialog(context, app),
+                ),
+              ];
+              // Beside a wide panel, the buttons would squeeze the heading.
+              return constraints.maxWidth < 640
+                  ? Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      spacing: 14,
+                      children: [
+                        heading,
+                        Wrap(spacing: 8, runSpacing: 8, children: actions),
+                      ],
+                    )
+                  : Row(
+                      crossAxisAlignment: CrossAxisAlignment.end,
+                      spacing: 8,
+                      children: [
+                        const Expanded(child: heading),
+                        ...actions,
+                      ],
+                    );
+            },
           ),
           const SizedBox(height: 24),
           // Favorites is always listed, so the grid is never empty.
@@ -126,7 +142,12 @@ class _PlaylistDetail extends StatelessWidget {
   final Playlist playlist;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, constraints) =>
+        _page(context, constraints.maxWidth >= albumColumnMinWidth),
+  );
+
+  Widget _page(BuildContext context, bool showAlbum) {
     final favorites = PlaylistsController.isFavorites(playlist.id);
     final smartPlaylist = app.playlists.smartPlaylist(playlist.id);
     final smart = smartPlaylist != null;
@@ -145,86 +166,102 @@ class _PlaylistDetail extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        // A soft wash tinted like the playlist's cover placeholder.
-        Container(
-          padding: const EdgeInsets.fromLTRB(8, 8, 24, 24),
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(Radii.panel),
-            gradient: LinearGradient(
-              begin: Alignment.topCenter,
-              end: Alignment.bottomCenter,
-              colors: [wash.withValues(alpha: 0.22), wash.withValues(alpha: 0)],
-            ),
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            spacing: 12,
-            children: [
-              IconButton(
-                onPressed: app.playlists.closePlaylist,
-                tooltip: "All playlists",
-                icon: const Icon(Icons.arrow_back_rounded),
-              ),
-              Padding(
-                padding: const EdgeInsets.only(left: 8),
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.end,
-                  spacing: 28,
-                  children: [
-                    DecoratedBox(
-                      decoration: BoxDecoration(
-                        borderRadius: BorderRadius.circular(Radii.large),
-                        boxShadow: [
-                          BoxShadow(
-                            color: Colors.black.withValues(alpha: 0.14),
-                            blurRadius: 28,
-                            offset: const Offset(0, 10),
-                          ),
-                        ],
-                      ),
-                      child: Artwork(
-                        app,
-                        playlistArtwork(app, playlist),
-                        size: 176,
-                        playlist: true,
-                        seed: playlist.name,
-                      ),
-                    ),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        spacing: 8,
-                        children: [
-                          Text(
-                            smart ? "SMART PLAYLIST" : "PLAYLIST",
-                            style: context.text.labelSmall,
-                          ),
-                          Text(
-                            playlist.name,
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
-                            style: context.text.displaySmall,
-                          ),
-                          Text(
-                            favorites
-                                ? "${plural(tracks.length, "track")} · "
-                                      "Follows the tracks you favorite"
-                                : smart
-                                ? "${plural(tracks.length, "track")} · "
-                                      "${smartPlaylist.rules.describe()}"
-                                : plural(tracks.length, "track"),
-                            style: context.text.bodyMedium!.copyWith(
-                              color: scheme.onSurfaceVariant,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ],
+        Stack(
+          clipBehavior: Clip.none,
+          children: [
+            // A soft wash tinted like the playlist's cover placeholder. It
+            // reaches through the page's padding to the workspace's edges.
+            Positioned(
+              left: -workspacePadding.left,
+              top: -workspacePadding.top,
+              right: -workspacePadding.right,
+              bottom: 0,
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    begin: Alignment.topCenter,
+                    end: Alignment.bottomCenter,
+                    colors: [
+                      wash.withValues(alpha: 0.22),
+                      wash.withValues(alpha: 0),
+                    ],
+                  ),
                 ),
               ),
-            ],
-          ),
+            ),
+            Padding(
+              padding: const EdgeInsets.only(bottom: 24),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                spacing: 12,
+                children: [
+                  Transform.translate(
+                    offset: const Offset(-8, 0),
+                    child: IconButton(
+                      onPressed: app.playlists.closePlaylist,
+                      tooltip: "All playlists",
+                      icon: const Icon(Icons.arrow_back_rounded),
+                    ),
+                  ),
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.end,
+                    spacing: 28,
+                    children: [
+                      DecoratedBox(
+                        decoration: BoxDecoration(
+                          borderRadius: BorderRadius.circular(Radii.large),
+                          boxShadow: [
+                            BoxShadow(
+                              color: Colors.black.withValues(alpha: 0.14),
+                              blurRadius: 28,
+                              offset: const Offset(0, 10),
+                            ),
+                          ],
+                        ),
+                        child: Artwork(
+                          app,
+                          playlistArtwork(app, playlist),
+                          size: 176,
+                          playlist: true,
+                          seed: playlist.name,
+                        ),
+                      ),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          spacing: 8,
+                          children: [
+                            Text(
+                              smart ? "SMART PLAYLIST" : "PLAYLIST",
+                              style: context.text.labelSmall,
+                            ),
+                            Text(
+                              playlist.name,
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: context.text.displaySmall,
+                            ),
+                            Text(
+                              favorites
+                                  ? "${plural(tracks.length, "track")} · "
+                                        "Follows the tracks you favorite"
+                                  : smart
+                                  ? "${plural(tracks.length, "track")} · "
+                                        "${smartPlaylist.rules.describe()}"
+                                  : plural(tracks.length, "track"),
+                              style: context.text.bodyMedium!.copyWith(
+                                color: scheme.onSurfaceVariant,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ],
         ),
         const SizedBox(height: 4),
         Row(
@@ -290,7 +327,7 @@ class _PlaylistDetail extends StatelessWidget {
           const SizedBox(height: 14),
         ],
         if (tracks.isNotEmpty) ...[
-          const TrackListHeader(leadingWidth: 28, trailingWidth: 48 + 40 + 8),
+          TrackListHeader(leadingWidth: 28, showAlbum: showAlbum),
           const SizedBox(height: 8),
         ],
         Expanded(
@@ -321,7 +358,7 @@ class _PlaylistDetail extends StatelessWidget {
                     subtitle: LazyShelf.sampleText,
                     artwork: "",
                     favorite: false,
-                    trailing: [ActionMenu(() => const [])],
+                    menu: () => const [],
                   ),
                   // onReorderItem reports the index after removal; the
                   // controller takes the drop slot, as the queue does.
@@ -367,6 +404,7 @@ class _PlaylistDetail extends StatelessWidget {
                       title: track.displayTitle,
                       subtitle: info.credit,
                       artwork: app.services.library.artwork(track.id),
+                      album: showAlbum ? info.album : null,
                       duration: formatDuration(info.duration),
                       current: app.playback.currentTrackId == track.id,
                       favorite: info.favorite,
@@ -375,18 +413,14 @@ class _PlaylistDetail extends StatelessWidget {
                         for (final item in tracks) item.id,
                       ], startIndex: position),
                       playTooltip: "Play from here",
-                      trailing: [
-                        ActionMenu(
-                          () => playlistTrackActions(
-                            context,
-                            app,
-                            playlist,
-                            track,
-                            position,
-                            info,
-                          ),
-                        ),
-                      ],
+                      menu: () => playlistTrackActions(
+                        context,
+                        app,
+                        playlist,
+                        track,
+                        position,
+                        info,
+                      ),
                     );
                   },
                 ),

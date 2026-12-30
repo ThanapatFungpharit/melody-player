@@ -21,8 +21,13 @@ class MobileLyrics extends StatelessWidget {
         builder: (context) {
           final info = NowPlayingInfo.of(app);
           return Row(
-            spacing: 12,
+            spacing: 8,
             children: [
+              TouchIconButton(
+                Icons.keyboard_arrow_down_rounded,
+                "Close lyrics",
+                () => Navigator.of(context).maybePop(),
+              ),
               Artwork(app, info.thumbnail, size: 44, seed: info.title),
               Expanded(
                 child: Column(
@@ -43,11 +48,6 @@ class MobileLyrics extends StatelessWidget {
                     ),
                   ],
                 ),
-              ),
-              TouchIconButton(
-                Icons.keyboard_arrow_down_rounded,
-                "Close lyrics",
-                () => Navigator.of(context).maybePop(),
               ),
             ],
           );

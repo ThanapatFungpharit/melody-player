@@ -50,7 +50,12 @@ class _SettingsPanelState extends State<SettingsPanel> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         spacing: 20,
         children: [
-          ContextHeader(app, "Settings", "Shape your listening experience."),
+          ContextHeader(
+            app,
+            "Settings",
+            "Shape your listening experience.",
+            closable: false,
+          ),
           Expanded(
             child: SingleChildScrollView(
               child: ResponsiveGrid(

@@ -5,6 +5,7 @@ import "../../../platform/features.dart";
 import "../../controllers/library_controller.dart";
 import "../../shared/actions.dart";
 import "../../shared/dialogs.dart";
+import "../../shared/format.dart";
 import "../../shared/widgets.dart";
 import "../controls.dart";
 
@@ -37,11 +38,33 @@ class _MobileLibraryState extends State<MobileLibrary> {
       builder: (context) {
         final ids = library.visibleIds();
         final header = [
-          MobileHeading(
-            "Library",
-            subtitle: "Music saved on this device",
-            large: true,
-            actions: [
+          Row(
+            spacing: 4,
+            children: [
+              Expanded(
+                child: TextField(
+                  controller: _query,
+                  onChanged: library.setQuery,
+                  decoration: const InputDecoration(
+                    hintText: "Find in your library",
+                    prefixIcon: Icon(Icons.search_rounded),
+                  ),
+                ),
+              ),
+              MoreButton(
+                "Sort tracks",
+                () => [
+                  for (final MapEntry(:key, :value) in librarySorts.entries)
+                    MenuAction(
+                      value,
+                      key == library.sortKey
+                          ? Icons.check_rounded
+                          : Icons.sort_rounded,
+                      () => library.setSort(key),
+                    ),
+                ],
+                icon: Icons.sort_rounded,
+              ),
               MoreButton(
                 "Library actions",
                 () => [
@@ -72,35 +95,6 @@ class _MobileLibraryState extends State<MobileLibrary> {
               ),
             ],
           ),
-          Row(
-            spacing: 4,
-            children: [
-              Expanded(
-                child: TextField(
-                  controller: _query,
-                  onChanged: library.setQuery,
-                  decoration: const InputDecoration(
-                    hintText: "Find in your library",
-                    prefixIcon: Icon(Icons.search_rounded),
-                  ),
-                ),
-              ),
-              MoreButton(
-                "Sort tracks",
-                () => [
-                  for (final MapEntry(:key, :value) in librarySorts.entries)
-                    MenuAction(
-                      value,
-                      key == library.sortKey
-                          ? Icons.check_rounded
-                          : Icons.sort_rounded,
-                      () => library.setSort(key),
-                    ),
-                ],
-                icon: Icons.sort_rounded,
-              ),
-            ],
-          ),
           if (library.selecting)
             Row(
               children: [
@@ -124,25 +118,18 @@ class _MobileLibraryState extends State<MobileLibrary> {
               ],
             )
           else
-            Row(
-              children: [
-                Expanded(
-                  child: FilledButton.icon(
-                    style: FilledButton.styleFrom(
-                      minimumSize: const Size.fromHeight(48),
-                    ),
-                    onPressed: ids.isEmpty ? null : library.playVisible,
-                    icon: const Icon(Icons.play_arrow_rounded),
-                    label: const Text("Play all"),
-                  ),
-                ),
-                TouchIconButton(
-                  Icons.shuffle_rounded,
-                  "Shuffle these tracks",
-                  ids.isEmpty ? null : library.shuffleVisible,
-                ),
-              ],
-            ),
+            PageControls(plural(ids.length, "track"), [
+              TouchIconButton(
+                Icons.shuffle_rounded,
+                "Shuffle these tracks",
+                ids.isEmpty ? null : library.shuffleVisible,
+              ),
+              FilledButton.icon(
+                onPressed: ids.isEmpty ? null : library.playVisible,
+                icon: const Icon(Icons.play_arrow_rounded, size: 20),
+                label: const Text("Play all"),
+              ),
+            ]),
         ];
         const empty = EmptyState(
           Icons.library_music_rounded,

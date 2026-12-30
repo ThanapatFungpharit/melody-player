@@ -8,9 +8,10 @@ import "../controls.dart";
 import "../shell.dart";
 
 class QueuePanel extends StatefulWidget {
-  const QueuePanel(this.app, {super.key});
+  const QueuePanel(this.app, {super.key, required this.view});
 
   final MelodyApp app;
+  final PanelView view;
 
   @override
   State<QueuePanel> createState() => _QueuePanelState();
@@ -69,6 +70,15 @@ class _QueuePanelState extends State<QueuePanel> {
                 "Queue",
                 "${queue.items.length} tracks · ${mode.label}",
                 compact: compact,
+                actions: [
+                  if (widget.view != PanelView.only)
+                    PanelExpandButton(
+                      view: widget.view,
+                      onChanged: (placement) => app.arrangeDesktop(
+                        (layout) => layout.copyWith(queue: placement),
+                      ),
+                    ),
+                ],
               ),
               if (queue.items.isNotEmpty)
                 Wrap(
@@ -135,7 +145,7 @@ class _QueuePanelState extends State<QueuePanel> {
                           status: "Queued",
                           favorite: false,
                           onPlay: () {},
-                          trailing: [ActionMenu(() => const [])],
+                          menu: () => const [],
                         ),
                         onReorderItem: (oldIndex, newIndex) =>
                             app.playback.reorderQueue(
@@ -194,12 +204,8 @@ class _QueuePanelState extends State<QueuePanel> {
                             onFavorite: () => app.toggleFavorite(trackId),
                             onPlay: () => app.playback.playQueueIndex(index),
                             playTooltip: "Play from here",
-                            trailing: [
-                              ActionMenu(
-                                () =>
-                                    queueRowActions(context, app, index, track),
-                              ),
-                            ],
+                            menu: () =>
+                                queueRowActions(context, app, index, track),
                           );
                         },
                       ),

@@ -124,18 +124,26 @@ List<MenuAction> libraryTrackActions(
   ),
 ];
 
-/// What the playing track's menu offers.
+/// What the player's menu offers: the playing track's actions, if there is
+/// one, and stopping.
 List<MenuAction> currentTrackActions(BuildContext context, MelodyApp app) {
-  final trackId = app.playback.currentTrackId;
-  if (trackId == null || !app.services.manager.hasTrack(trackId)) {
-    return const [];
-  }
-  return libraryTrackActions(
-    context,
-    app,
-    app.services.manager.getTrack(trackId),
-    app.services.library.details(trackId),
-  );
+  final playback = app.playback;
+  final trackId = playback.currentTrackId;
+  return [
+    if (trackId != null && app.services.manager.hasTrack(trackId))
+      ...libraryTrackActions(
+        context,
+        app,
+        app.services.manager.getTrack(trackId),
+        app.services.library.details(trackId),
+      ),
+    MenuAction(
+      "Stop playback",
+      Icons.stop_rounded,
+      playback.stop,
+      enabled: playback.mediaSessionActive,
+    ),
+  ];
 }
 
 List<MenuAction> searchResultActions(

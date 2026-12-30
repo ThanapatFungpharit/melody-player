@@ -71,6 +71,11 @@ committed, as Flutter's templates expect, and so are the `pubspec.lock` and
   navigation, panels, system media synchronization, follow-ups for requested
   downloads, and the feature controllers. Controllers receive `MelodyApp`, so
   the two reference each other; the cycle stays inside `ui/`.
+- The desktop window's arrangement (`DesktopLayout`: panel width and placement,
+  lyrics text size, collapsed sidebar) is saved with the settings and changed
+  through `MelodyApp.arrangeDesktop`. A panel docks only while the page keeps
+  its least width; a narrower window shows it over the page without changing
+  what was saved. Full-window lyrics are never saved.
 - `ui/desktop/` and `ui/mobile/` never import each other. Both use
   `ui/controllers/` and `ui/shared/`.
 - Only `worker/` talks to Python, and only `audio/` drives the audio plugin's

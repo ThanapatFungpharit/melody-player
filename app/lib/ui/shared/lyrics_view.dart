@@ -8,15 +8,31 @@ import "../app_state.dart";
 import "../../application/lyrics.dart";
 import "../../core/errors.dart";
 import "playback_widgets.dart";
+import "theme.dart";
 import "widgets.dart";
 
 /// Lyrics for the current track. Saved lyrics show without a connection;
 /// timed lyrics follow playback, and tapping a line plays from it. Scrolling
 /// by hand stops following until the listener asks to go back.
 class LyricsView extends StatefulWidget {
-  const LyricsView(this.app, {super.key});
+  const LyricsView(
+    this.app, {
+    super.key,
+    this.spacious = false,
+    this.textScale = 1,
+    this.actions = const [],
+  });
 
   final MelodyApp app;
+
+  /// Shows larger, centered lines, for when lyrics fill a window.
+  final bool spacious;
+
+  /// How large the listener made the text.
+  final double textScale;
+
+  /// Buttons beside the one that checks for lyrics again.
+  final List<Widget> actions;
 
   @override
   State<LyricsView> createState() => _LyricsViewState();
@@ -25,6 +41,9 @@ class LyricsView extends StatefulWidget {
 class _LyricsViewState extends State<LyricsView> {
   static const _margin = 12.0;
   static const _activeScale = 1.04;
+
+  /// The widest centered lines run before they wrap.
+  static const _spaciousWidth = 1000.0;
 
   final GlobalKey _activeLine = GlobalKey();
   LyricsTrack? _track;
@@ -36,6 +55,9 @@ class _LyricsViewState extends State<LyricsView> {
 
   /// Whether the view keeps the active line in sight.
   bool _following = true;
+
+  /// The width the lines were last laid out in.
+  double? _lineWidth;
   late final PositionTicker _position;
 
   MelodyApp get app => widget.app;
@@ -52,6 +74,12 @@ class _LyricsViewState extends State<LyricsView> {
     _track = _currentTrack();
     _reset();
     unawaited(_fetch());
+  }
+
+  @override
+  void didUpdateWidget(LyricsView old) {
+    super.didUpdateWidget(old);
+    if (widget.textScale != old.textScale) _scrollToActive();
   }
 
   @override
@@ -118,7 +146,8 @@ class _LyricsViewState extends State<LyricsView> {
       _active = lyrics?.lineAt(app.estimatedPositionMs()) ?? -1;
     });
     _position.refresh();
-    _scrollToActive();
+    // Lyrics open at the line being sung rather than traveling to it.
+    _scrollToActive(animate: false);
   }
 
   void _progressChanged(int positionMs) {
@@ -161,7 +190,7 @@ class _LyricsViewState extends State<LyricsView> {
     _scrollToActive();
   }
 
-  void _scrollToActive() {
+  void _scrollToActive({bool animate = true}) {
     if (!_following) return;
 
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -170,7 +199,9 @@ class _LyricsViewState extends State<LyricsView> {
       Scrollable.ensureVisible(
         context,
         alignment: 0.4,
-        duration: _motion(const Duration(milliseconds: 250)),
+        duration: animate
+            ? _motion(const Duration(milliseconds: 250))
+            : Duration.zero,
         curve: Curves.easeOut,
       );
     });
@@ -178,7 +209,6 @@ class _LyricsViewState extends State<LyricsView> {
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
     final lyrics = _lyrics;
     final Widget body;
     if (_loading) {
@@ -194,14 +224,20 @@ class _LyricsViewState extends State<LyricsView> {
       // scaling it up never pushes text past the edge.
       body = LayoutBuilder(
         builder: (context, constraints) {
-          final width = max(0.0, constraints.maxWidth - _margin * 2);
+          var width = max(0.0, constraints.maxWidth - _margin * 2);
+          if (widget.spacious) width = min(width, _spaciousWidth);
+          // Lines wrap differently, which moves the active one.
+          if (_lineWidth != null && _lineWidth != width) _scrollToActive();
+          _lineWidth = width;
           final scroll = SingleChildScrollView(
             padding: const EdgeInsets.symmetric(
               vertical: 24,
               horizontal: _margin,
             ),
             child: Align(
-              alignment: Alignment.topLeft,
+              alignment: widget.spacious
+                  ? Alignment.topCenter
+                  : Alignment.topLeft,
               child: SizedBox(
                 width: lyrics.synced ? width / _activeScale : width,
                 child: Column(
@@ -246,11 +282,9 @@ class _LyricsViewState extends State<LyricsView> {
         Row(
           children: [
             Expanded(
-              child: Text(
-                lyrics?.source ?? "",
-                style: TextStyle(fontSize: 11, color: scheme.onSurfaceVariant),
-              ),
+              child: Text(lyrics?.source ?? "", style: context.text.bodySmall),
             ),
+            ...widget.actions,
             IconButton(
               onPressed: _loading || _track == null
                   ? null
@@ -265,21 +299,25 @@ class _LyricsViewState extends State<LyricsView> {
   }
 
   Widget _line(BuildContext context, Lyrics lyrics, int index, LyricLine line) {
-    final scheme = Theme.of(context).colorScheme;
     final synced = lyrics.synced;
     final active = synced && index == _active;
     // A blank timed line marks an instrumental break.
     final blank = line.text.trim().isEmpty;
+    final spacious = widget.spacious;
+    final size = synced ? (spacious ? 32 : 22) : (spacious ? 20 : 16);
     final text = Text(
       blank ? (synced ? "♪" : " ") : line.text,
+      textAlign: spacious ? TextAlign.center : null,
       style: TextStyle(
-        fontSize: synced ? 22 : 16,
+        fontSize: size * widget.textScale,
         height: 1.3,
         letterSpacing: synced ? -0.3 : 0,
         fontWeight: synced ? FontWeight.w800 : FontWeight.w500,
         color: !synced || active
-            ? scheme.onSurface
-            : scheme.onSurface.withValues(alpha: index < _active ? 0.3 : 0.45),
+            ? context.colors.onSurface
+            : context.colors.onSurface.withValues(
+                alpha: index < _active ? 0.3 : 0.45,
+              ),
       ),
     );
     if (!synced) {
@@ -297,7 +335,7 @@ class _LyricsViewState extends State<LyricsView> {
       },
       child: AnimatedScale(
         scale: active ? _activeScale : 1,
-        alignment: Alignment.centerLeft,
+        alignment: spacious ? Alignment.center : Alignment.centerLeft,
         duration: _motion(const Duration(milliseconds: 200)),
         child: Padding(
           padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 4),

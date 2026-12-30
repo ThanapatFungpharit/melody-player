@@ -3,6 +3,8 @@ import "dart:async";
 import "dart:convert";
 import "dart:io";
 
+import "package:flutter/foundation.dart"
+    show debugDefaultTargetPlatformOverride;
 import "package:flutter/material.dart";
 import "package:flutter/rendering.dart";
 import "package:flutter/services.dart";
@@ -28,7 +30,10 @@ import "package:melody/core/media.dart";
 import "package:melody/core/library/models.dart";
 import "package:melody/platform/paths.dart";
 import "package:melody/ui/desktop/controls.dart";
+import "package:melody/ui/desktop/pages/home_page.dart";
 import "package:melody/ui/desktop/pages/library_page.dart";
+import "package:melody/ui/desktop/pages/lyrics_page.dart";
+import "package:melody/ui/desktop/pages/queue_page.dart";
 import "package:melody/ui/desktop/player_bar.dart";
 import "package:melody/ui/desktop/shell.dart";
 import "package:melody/ui/mobile/controls.dart" show TrackRow;
@@ -36,7 +41,7 @@ import "package:melody/ui/mobile/player.dart";
 import "package:melody/ui/mobile/shell.dart";
 import "package:melody/ui/shared/dialogs.dart";
 import "package:melody/ui/shared/actions.dart"
-    show playlistActions, queueDropSlot;
+    show MenuAction, currentTrackActions, playlistActions, queueDropSlot;
 import "package:melody/platform/power.dart";
 import "package:melody/ui/shared/listening_settings.dart"
     show showVolumeAdjustment;
@@ -941,23 +946,20 @@ void main() {
       mobile: false,
       size: const Size(1540, 960),
     );
-    IconButton stop() => tester.widget(
-      find.ancestor(
-        of: find.byIcon(Icons.stop_rounded),
-        matching: find.byType(IconButton),
-      ),
-    );
+    final context = tester.element(find.byType(DesktopPlayerBar));
+    MenuAction stop() => currentTrackActions(context, app).last;
     final queue = List.of(app.playback.queue.items);
     expect(queue, isNotEmpty);
-    expect(stop().onPressed, isNull);
+    expect(stop().label, "Stop playback");
+    expect(stop().enabled, isFalse);
 
     app.playback.toggle();
     await tester.pump();
-    expect(stop().onPressed, isNotNull);
+    expect(stop().enabled, isTrue);
 
-    app.playback.stop();
+    stop().onSelected();
     await tester.pump();
-    expect(stop().onPressed, isNull);
+    expect(stop().enabled, isFalse);
     expect(app.playback.queue.items, queue);
     // The real engine has no decoder here; let its calls time out.
     await tester.pump(const Duration(seconds: 13));
@@ -2017,6 +2019,287 @@ void main() {
     await tester.pumpAndSettle();
   });
 
+  group("the desktop layout", () {
+    Finder panel(AppPanel panel) =>
+        find.byType(panel == AppPanel.lyrics ? LyricsPanel : QueuePanel);
+    final edge = find.byKey(const ValueKey("panel edge"));
+
+    /// Saved lyrics are read from disk, which needs real async time.
+    Future<void> lyricsShown(WidgetTester tester) async {
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      for (var attempt = 0; attempt < 50; attempt++) {
+        if (find.text("Line 0").evaluate().isNotEmpty) break;
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 20)),
+        );
+        await tester.pump();
+      }
+      await tester.pumpAndSettle();
+    }
+
+    Future<MelodyApp> pumpLyrics(WidgetTester tester, Size size) async {
+      final app = await pumpShell(
+        tester,
+        mobile: false,
+        size: size,
+        theme: "dark",
+        transport: FakeWorkerTransport()
+          ..ytMusicResults["get_lyrics"] = {
+            "lyrics": [
+              for (var line = 0; line < 60; line++)
+                {
+                  "text": line == 33
+                      ? "A much longer line that has to wrap beside the page"
+                      : "Line $line",
+                  "start_time": line * 2000,
+                  "end_time": line * 2000 + 2000,
+                },
+            ],
+            "source": "Source: Test",
+          },
+      );
+      app.openPanel(AppPanel.lyrics);
+      await lyricsShown(tester);
+      return app;
+    }
+
+    DesktopLayout saved(MelodyApp app) =>
+        app.services.store.settings.desktopLayout;
+
+    testWidgets("resizes a panel by its edge, within the window", (
+      tester,
+    ) async {
+      final app = await pumpLyrics(tester, const Size(1540, 960));
+      await shoot(tester, "desktop_lyrics_side");
+      final before = tester.getSize(panel(AppPanel.lyrics)).width;
+
+      await tester.drag(edge, const Offset(-150, 0));
+      await tester.pumpAndSettle();
+      expect(tester.getSize(panel(AppPanel.lyrics)).width, before + 150);
+      expect(saved(app).panelWidth, DesktopLayout.defaultPanelWidth + 150);
+      // The queue opens at the same width.
+      app.openPanel(AppPanel.queue);
+      await tester.pumpAndSettle();
+      expect(tester.getSize(panel(AppPanel.queue)).width, before + 150);
+
+      // The page keeps a usable width, and so does the panel.
+      await tester.drag(edge, const Offset(-2000, 0));
+      await tester.pumpAndSettle();
+      expect(find.byType(HomePage), findsOneWidget);
+      expect(
+        tester.getSize(find.byType(HomePage)).width,
+        greaterThanOrEqualTo(400),
+      );
+      await tester.drag(edge, const Offset(2000, 0));
+      await tester.pumpAndSettle();
+      expect(saved(app).panelWidth, DesktopLayout.minPanelWidth);
+
+      await tester.tap(edge);
+      await tester.pump(const Duration(milliseconds: 80));
+      await tester.tap(edge);
+      await tester.pumpAndSettle();
+      expect(saved(app).panelWidth, DesktopLayout.defaultPanelWidth);
+    });
+
+    testWidgets("expands lyrics and leaves the queue beside the page", (
+      tester,
+    ) async {
+      final app = await pumpLyrics(tester, const Size(1540, 960));
+      double lineSize() =>
+          tester.widget<Text>(find.text("Line 32")).style!.fontSize!;
+      final small = lineSize();
+      await tester.tap(find.byTooltip("Expand"));
+      await lyricsShown(tester);
+      await shoot(tester, "desktop_lyrics_expanded");
+      expect(find.byType(HomePage), findsNothing);
+      expect(lineSize(), greaterThan(small));
+      expect(saved(app).lyrics, PanelPlacement.expanded);
+      // The line being sung is in view, centered.
+      final line = tester.getCenter(find.text("Line 32"));
+      final area = tester.getRect(panel(AppPanel.lyrics));
+      expect(line.dx, closeTo(area.center.dx, 1));
+      expect(area.contains(line), isTrue);
+
+      app.openPanel(AppPanel.queue);
+      await tester.pumpAndSettle();
+      expect(find.byType(HomePage), findsOneWidget);
+      app.openPanel(AppPanel.lyrics);
+      await lyricsShown(tester);
+      expect(find.byType(HomePage), findsNothing);
+
+      await tester.tap(find.byTooltip("Show beside the page"));
+      await lyricsShown(tester);
+      expect(find.byType(HomePage), findsOneWidget);
+    });
+
+    testWidgets("puts a panel beside the page only where both fit", (
+      tester,
+    ) async {
+      final app = await pumpShell(
+        tester,
+        mobile: false,
+        size: const Size(1040, 700),
+      );
+      app.openPanel(AppPanel.queue);
+      await tester.pumpAndSettle();
+      expect(find.byType(HomePage), findsNothing);
+      await tester.tap(find.byTooltip("Show beside the page"));
+      await tester.pumpAndSettle();
+      // Every page still fits in the least it is left with.
+      await tester.drag(edge, const Offset(-900, 0));
+      await tester.pumpAndSettle();
+      for (var page = 0; page < 4; page++) {
+        app.navigate(page);
+        await shoot(tester, "desktop_narrow_docked_$page");
+        expect(tester.takeException(), isNull, reason: "page $page");
+      }
+      app.playlists.openPlaylist(app.services.manager.listPlaylists().last.id);
+      await shoot(tester, "desktop_narrow_docked_playlist");
+      expect(tester.takeException(), isNull);
+      app.navigate(2);
+      app.library.startSelecting();
+      await shoot(tester, "desktop_narrow_docked_selecting");
+      expect(tester.takeException(), isNull);
+      app.library.stopSelecting();
+
+      // Narrowing the window puts the panel over the page once they don't.
+      for (final size in const [Size(980, 700), Size(800, 600)]) {
+        tester.view.physicalSize = size;
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull, reason: "$size");
+      }
+      expect(edge, findsNothing);
+      expect(find.byTooltip("Show beside the page"), findsNothing);
+      expect(find.byTooltip("Expand"), findsNothing);
+      expect(saved(app).queue, PanelPlacement.side);
+    });
+
+    testWidgets("shows only lyrics and the player bar in full window", (
+      tester,
+    ) async {
+      final app = await pumpLyrics(tester, const Size(1540, 960));
+      final sidebar = find.byTooltip("Settings (Ctrl+,)");
+      expect(sidebar, findsOneWidget);
+      await tester.sendKeyEvent(LogicalKeyboardKey.f11);
+      await lyricsShown(tester);
+      await shoot(tester, "desktop_lyrics_full");
+      expect(sidebar, findsNothing);
+      expect(find.byType(HomePage), findsNothing);
+      expect(find.byType(DesktopPlayerBar), findsOneWidget);
+
+      // Esc goes back a step at a time.
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await lyricsShown(tester);
+      expect(sidebar, findsOneWidget);
+      expect(find.byType(HomePage), findsOneWidget);
+      expect(panel(AppPanel.lyrics), findsOneWidget);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      expect(panel(AppPanel.lyrics), findsNothing);
+
+      // Going anywhere else brings the rest of the window back.
+      for (final leave in [
+        () => app.navigate(2),
+        () => app.openPanel(AppPanel.settings),
+        app.closePanel,
+      ]) {
+        app.toggleFullWindowLyrics();
+        await lyricsShown(tester);
+        expect(sidebar, findsNothing);
+        leave();
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 400));
+        expect(sidebar, findsOneWidget);
+      }
+    });
+
+    testWidgets("steps the lyrics text size up to its limits", (tester) async {
+      final app = await pumpLyrics(tester, const Size(1540, 960));
+      for (final (tooltip, limit) in [
+        ("Larger text", DesktopLayout.lyricsTextScales.last),
+        ("Smaller text", DesktopLayout.lyricsTextScales.first),
+      ]) {
+        IconButton button() => tester.widget(
+          find.ancestor(
+            of: find.byTooltip(tooltip),
+            matching: find.byType(IconButton),
+          ),
+        );
+        while (button().onPressed != null) {
+          await tester.tap(find.byTooltip(tooltip));
+          await tester.pumpAndSettle();
+          expect(tester.takeException(), isNull);
+          // The line being sung stays in view as lines wrap anew.
+          expect(
+            tester
+                .getRect(panel(AppPanel.lyrics))
+                .contains(tester.getCenter(find.text("Line 32"))),
+            isTrue,
+          );
+        }
+        expect(saved(app).lyricsTextScale, limit);
+        await shoot(tester, "desktop_lyrics_text_$limit");
+      }
+    });
+
+    testWidgets("collapses the sidebar and resets from Settings", (
+      tester,
+    ) async {
+      final app = await pumpShell(
+        tester,
+        mobile: false,
+        size: const Size(1540, 960),
+        theme: "dark",
+      );
+      await tester.tap(find.byTooltip("Collapse the sidebar"));
+      await tester.pumpAndSettle();
+      await shoot(tester, "desktop_sidebar_collapsed");
+      expect(find.text("YOUR PLAYLISTS"), findsNothing);
+      expect(saved(app).sidebarCollapsed, isTrue);
+      await tester.tap(find.byTooltip("Expand the sidebar"));
+      await tester.pumpAndSettle();
+      expect(find.text("YOUR PLAYLISTS"), findsOneWidget);
+
+      app.arrangeDesktop(
+        (layout) => layout.copyWith(panelWidth: 600, sidebarCollapsed: true),
+      );
+      app.openPanel(AppPanel.settings);
+      await tester.pumpAndSettle();
+      await shoot(tester, "desktop_settings_layout");
+      await tester.ensureVisible(find.text("Reset layout"));
+      await tester.tap(find.text("Reset layout"));
+      await tester.pumpAndSettle();
+      expect(saved(app), const DesktopLayout());
+      expect(find.text("YOUR PLAYLISTS"), findsOneWidget);
+    });
+
+    test("is read back as saved, and damaged values fall back", () {
+      const layout = DesktopLayout(
+        panelWidth: 612,
+        lyrics: PanelPlacement.expanded,
+        queue: PanelPlacement.side,
+        lyricsTextScale: 140,
+        sidebarCollapsed: true,
+      );
+      expect(DesktopLayout.fromJson(layout.toJson()), layout);
+      expect(DesktopLayout.fromJson(null), const DesktopLayout());
+      expect(
+        DesktopLayout.fromJson({
+          "panel_width": 5,
+          "lyrics": "sideways",
+          "queue": 3,
+          "lyrics_text_scale": 133,
+          "sidebar_collapsed": "yes",
+        }),
+        const DesktopLayout(panelWidth: DesktopLayout.minPanelWidth),
+      );
+      final settings = AppSettings(downloadDirectory: "/m");
+      expect(settings.sameAs(settings.copy()), isTrue);
+      expect(settings.sameAs(settings.copy()..desktopLayout = layout), isFalse);
+    });
+  });
+
   testWidgets("desktop sleep timer starts and turns off from its menu", (
     tester,
   ) async {
@@ -2406,6 +2689,319 @@ void main() {
     await tester.tap(find.text("Appearance"));
     await tester.pumpAndSettle();
     await shoot(tester, "mobile_settings_appearance");
+  });
+
+  for (final platform in [TargetPlatform.linux, TargetPlatform.android]) {
+    testWidgets("song list headings line up with their columns on "
+        "${platform.name}", (tester) async {
+      // A button's own size differs between platforms.
+      debugDefaultTargetPlatformOverride = platform;
+      try {
+        final app = await pumpShell(
+          tester,
+          mobile: false,
+          size: const Size(1540, 960),
+        );
+        final tracks = app.services.manager.listTracks();
+        final named = tracks.firstWhere((track) => track.title == "Weightless");
+        app.services.store.saveTrackDetails(
+          named.id,
+          app.services.library.details(named.id)
+            ..album = "Ambient Transmissions",
+        );
+        final page = find.byType(LibraryTrackRow);
+        void linedUp() {
+          final row = find.widgetWithText(TrackListRow, "Weightless");
+          Rect inRow(String text) => tester.getRect(
+            find.descendant(of: row, matching: find.text(text)),
+          );
+          expect(
+            tester.getRect(find.text("TITLE")).left,
+            inRow("Weightless").left,
+          );
+          expect(
+            tester.getRect(find.byIcon(Icons.schedule_rounded)).right,
+            inRow("3:21").right,
+          );
+          expect(
+            tester.getRect(find.text("ALBUM")).left,
+            inRow("Ambient Transmissions").left,
+          );
+        }
+
+        app.navigate(2);
+        await settle(tester);
+        expect(page, findsNWidgets(3));
+        linedUp();
+        app.library.startSelecting();
+        await settle(tester);
+        linedUp();
+        app.library.stopSelecting();
+        app.playlists.openPlaylist(
+          app.services.manager.listPlaylists().single.id,
+        );
+        await settle(tester);
+        linedUp();
+        await shoot(tester, "desktop_playlist_album_${platform.name}");
+
+        tester.view.physicalSize = const Size(1040, 700);
+        await settle(tester);
+        expect(find.text("TITLE"), findsOneWidget);
+        expect(find.text("ALBUM"), findsNothing);
+        expect(find.text("Ambient Transmissions"), findsNothing);
+      } finally {
+        debugDefaultTargetPlatformOverride = null;
+      }
+    });
+  }
+
+  testWidgets("only what opens over the desktop page has a close button", (
+    tester,
+  ) async {
+    final app = await pumpShell(
+      tester,
+      mobile: false,
+      size: const Size(1540, 960),
+    );
+    for (final (panel, closable) in [
+      (AppPanel.downloads, false),
+      (AppPanel.statistics, false),
+      (AppPanel.settings, false),
+      (AppPanel.queue, true),
+      (AppPanel.lyrics, true),
+    ]) {
+      app.openPanel(panel);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(
+        find.byTooltip("Close (Esc)"),
+        closable ? findsOneWidget : findsNothing,
+        reason: panel.name,
+      );
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pump();
+      expect(app.activePanel.value, isNull, reason: panel.name);
+      await tester.pump(const Duration(milliseconds: 400));
+    }
+  });
+
+  testWidgets("a small desktop window still offers Stop", (tester) async {
+    await pumpShell(tester, mobile: false, size: const Size(800, 600));
+    await tester.pump();
+    await tester.tap(
+      find.descendant(
+        of: find.byType(DesktopPlayerBar),
+        matching: find.byTooltip("More actions"),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text("Stop playback"), findsOneWidget);
+  });
+
+  testWidgets("mobile pages lead with Back", (tester) async {
+    await pumpShell(tester, mobile: true, size: const Size(390, 844));
+    // Statistics keeps loading here, so nothing ever settles.
+    Future<void> pageChanged() async {
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pump();
+    }
+
+    for (final page in ["Downloads", "Statistics", "Settings"]) {
+      await tester.tap(find.byTooltip(page));
+      await pageChanged();
+      expect(
+        tester.getRect(find.byTooltip("Back")).right,
+        lessThanOrEqualTo(tester.getRect(find.text(page).first).left),
+        reason: page,
+      );
+      await tester.tap(find.byTooltip("Back"));
+      await pageChanged();
+    }
+  });
+
+  testWidgets("the mobile bar names the tab, and songs start near the top", (
+    tester,
+  ) async {
+    final app = await pumpShell(
+      tester,
+      mobile: true,
+      size: const Size(390, 844),
+    );
+    final bar = find.byType(AppBarTitle);
+    for (final (index, title) in [
+      (1, "Search"),
+      (2, "Library"),
+      (3, "Playlists"),
+    ]) {
+      app.navigate(index);
+      await tester.pumpAndSettle();
+      expect(find.descendant(of: bar, matching: find.text(title)), findsOne);
+      expect(find.text("Melody"), findsNothing);
+      if (index == 2) {
+        expect(tester.getRect(find.byType(TrackRow).first).top, lessThan(230));
+      }
+    }
+  });
+
+  testWidgets("an open mobile playlist closes from the bar and with the "
+      "system's back", (tester) async {
+    final app = await pumpShell(
+      tester,
+      mobile: true,
+      size: const Size(390, 844),
+    );
+    final id = app.services.manager.listPlaylists().single.id;
+    app.playlists.openPlaylist(id);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip("All playlists"));
+    await tester.pumpAndSettle();
+    expect(app.playlists.selectedPlaylistId, isNull);
+    expect(find.byTooltip("All playlists"), findsNothing);
+
+    app.playlists.openPlaylist(id);
+    await tester.pumpAndSettle();
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(app.playlists.selectedPlaylistId, isNull);
+    expect(app.selectedNavigation.value, 3);
+  });
+
+  testWidgets("large text fits the mobile tabs on a small phone", (
+    tester,
+  ) async {
+    tester.platformDispatcher.textScaleFactorTestValue = 1.5;
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    final app = await pumpShell(
+      tester,
+      mobile: true,
+      size: const Size(320, 568),
+    );
+    await shoot(tester, "mobile_large_text_home");
+    for (final index in [1, 2, 3]) {
+      app.navigate(index);
+      await shoot(tester, "mobile_large_text_$index");
+    }
+    app.playlists.openPlaylist(app.services.manager.listPlaylists().single.id);
+    await shoot(tester, "mobile_large_text_playlist");
+  });
+
+  testWidgets("the loading mark keeps the logo's shape as it plays", (
+    tester,
+  ) async {
+    await tester.pumpWidget(const MaterialApp(home: LoadingView()));
+    final bars = find.byKey(const ValueKey("loading bars"));
+    final heights = <double>{};
+    for (var frame = 0; frame < 60; frame++) {
+      await tester.pump(const Duration(milliseconds: 40));
+      final row = tester.renderObject<RenderFlex>(bars);
+      final [a, b, c, d, e] = [
+        for (final bar in row.getChildrenAsList()) bar.size.height,
+      ];
+      expect(c >= b && b >= a && c >= d && d >= e, isTrue, reason: "$frame");
+      heights.add(c);
+    }
+    // It still moves.
+    expect(heights.length, greaterThan(20));
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets("loading ripples follow the mark's outline and fade in", (
+    tester,
+  ) async {
+    await tester.pumpWidget(const MaterialApp(home: LoadingView()));
+    // The entrance's fade is not part of this.
+    await tester.pump(const Duration(milliseconds: 700));
+    BoxDecoration box(Element element) =>
+        (element.widget as DecoratedBox).decoration as BoxDecoration;
+    double radius(Element element) =>
+        (box(element).borderRadius! as BorderRadius).topLeft.x;
+    final parts = find.descendant(
+      of: find.byKey(const ValueKey("loading mark")),
+      matching: find.byType(DecoratedBox),
+    );
+    final last = <double>[];
+    for (var frame = 0; frame < 160; frame++) {
+      await tester.pump(const Duration(milliseconds: 16));
+      final elements = parts.evaluate().toList();
+      final tile = elements.firstWhere((e) => box(e).gradient != null);
+      expect(box(tile).boxShadow!.single.offset, Offset.zero);
+      final ripples = elements.where((e) => box(e).border != null).toList();
+      expect(ripples, hasLength(2));
+      for (final (index, ripple) in ripples.indexed) {
+        // The same gap at the corners as along the sides.
+        final gap = (ripple.size!.width - tile.size!.width) / 2;
+        expect(radius(ripple), closeTo(radius(tile) + gap, 0.01));
+        final alpha = (box(ripple).border! as Border).top.color.a;
+        if (last.length > index) {
+          expect((alpha - last[index]).abs(), lessThan(0.05), reason: "$frame");
+          last[index] = alpha;
+        } else {
+          last.add(alpha);
+        }
+      }
+    }
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  for (final size in const [Size(1540, 960), Size(390, 844)]) {
+    testWidgets("the loading backdrop is painted small and fills $size", (
+      tester,
+    ) async {
+      tester.view.physicalSize = size;
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      await tester.pumpWidget(const MaterialApp(home: LoadingView()));
+      await tester.pump(const Duration(milliseconds: 700));
+      final backdrop = find.byKey(const ValueKey("loading backdrop"));
+      final shown = tester.getRect(backdrop);
+      expect(shown.width, closeTo(size.width, 0.5));
+      expect(shown.height, closeTo(size.height, 0.5));
+      // Flutter 3.50 draws nothing of a radial gradient past 256.
+      final painted = tester.renderObject<RenderBox>(backdrop).size;
+      final box = tester.widget<DecoratedBox>(backdrop);
+      final gradient =
+          (box.decoration as BoxDecoration).gradient! as RadialGradient;
+      expect(gradient.radius * painted.shortestSide, lessThan(256));
+      final light = (gradient.center as Alignment).withinRect(shown);
+      final mark = tester.getCenter(find.byKey(const ValueKey("loading mark")));
+      expect((light - mark).distance, lessThan(12));
+      await tester.pumpWidget(const SizedBox());
+    });
+  }
+
+  testWidgets("a new loading stage replaces the last at once", (tester) async {
+    final stage = ValueNotifier("Gathering artwork");
+    addTearDown(stage.dispose);
+    await tester.pumpWidget(MaterialApp(home: LoadingView(stage: stage)));
+    stage.value = "Resuming downloads";
+    await tester.pump();
+    expect(find.text("Resuming downloads"), findsOneWidget);
+    expect(find.text("Gathering artwork"), findsNothing);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets("loading quotes take turns instead of overlapping", (
+    tester,
+  ) async {
+    await tester.pumpWidget(const MaterialApp(home: LoadingView()));
+    var switched = false;
+    for (var frame = 0; frame < 300; frame++) {
+      await tester.pump(const Duration(milliseconds: 25));
+      final quotes = find.textContaining("“").evaluate();
+      if (quotes.length > 1) switched = true;
+      final visible = quotes.where(
+        (quote) =>
+            quote
+                .findAncestorWidgetOfExactType<FadeTransition>()!
+                .opacity
+                .value >
+            0.01,
+      );
+      expect(visible.length, lessThanOrEqualTo(1), reason: "frame $frame");
+    }
+    expect(switched, isTrue);
+    await tester.pumpWidget(const SizedBox());
   });
 
   testWidgets("startup screens render on both layouts", (tester) async {

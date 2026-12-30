@@ -21,6 +21,7 @@ import "../controllers/playlists_controller.dart"
     show MissingPlaylistTracks, PlaylistsController;
 import "../controllers/search_controller.dart";
 import "format.dart";
+import "theme.dart";
 
 final _audioExtensions = [
   for (final suffix in audioSuffixes) suffix.substring(1),
@@ -202,7 +203,7 @@ Future<void> showDetailsDialog(
                   ),
                 ),
               if (footer != null)
-                SelectableText(footer, style: const TextStyle(fontSize: 11)),
+                SelectableText(footer, style: context.text.bodySmall),
             ],
           ),
         ),
@@ -816,7 +817,6 @@ Future<void> showBulkAddTracksDialog(
           for (final id in app.services.library.trackIds(query: query))
             if (!members.contains(id)) id,
         ];
-        final muted = Theme.of(context).colorScheme.onSurfaceVariant;
         return AlertDialog(
           insetPadding: _dialogInsets,
           title: Text("Add tracks to “${playlist.name}”"),
@@ -898,7 +898,7 @@ Future<void> showBulkAddTracksDialog(
                   selected.isEmpty
                       ? "No tracks selected"
                       : "${plural(selected.length, "track")} selected",
-                  style: TextStyle(fontSize: 12, color: muted),
+                  style: context.text.bodySmall,
                 ),
               ],
             ),
@@ -1192,10 +1192,7 @@ Future<void> showMissingTracksDialog(
     context: context,
     builder: (context) => StatefulBuilder(
       builder: (context, setState) {
-        final small = TextStyle(
-          fontSize: 12,
-          color: Theme.of(context).colorScheme.onSurfaceVariant,
-        );
+        final small = context.text.bodySmall;
         final pending = missing.pending;
 
         Future<void> locate(int index) async {
@@ -1475,10 +1472,7 @@ Future<void> showCleanupReport(
     context: context,
     builder: (context) => StatefulBuilder(
       builder: (context, setState) {
-        final small = TextStyle(
-          fontSize: 12,
-          color: Theme.of(context).colorScheme.onSurfaceVariant,
-        );
+        final small = context.text.bodySmall;
 
         Future<void> run(Future<void> Function() action) async {
           setState(() => busy = true);
@@ -1497,10 +1491,8 @@ Future<void> showCleanupReport(
           ),
         );
 
-        Widget more(int count) => Text(
-          "…and ${count - _cleanupListed} more.",
-          style: const TextStyle(fontSize: 12),
-        );
+        Widget more(int count) =>
+            Text("…and ${count - _cleanupListed} more.", style: small);
 
         Widget buttons(List<Widget> children) =>
             Wrap(spacing: 8, runSpacing: 8, children: children);

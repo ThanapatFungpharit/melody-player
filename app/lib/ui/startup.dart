@@ -9,6 +9,9 @@ import "shared/quotes.dart";
 import "shared/widgets.dart";
 import "../application/storage_upgrade.dart" show UnsupportedDataFolder;
 
+/// Fades one quote out before the next fades in, so the two never overlap.
+const _takeTurns = Interval(0.5, 1);
+
 /// The animated mark, startup stage, and rotating quotes shown while loading.
 class LoadingView extends StatefulWidget {
   const LoadingView({
@@ -174,100 +177,94 @@ class _LoadingViewState extends State<LoadingView>
   ) {
     return Scaffold(
       backgroundColor: scheme.surface,
-      body: DecoratedBox(
-        decoration: BoxDecoration(
-          gradient: RadialGradient(
-            center: const Alignment(0, -0.25),
-            radius: 1.1,
-            colors: [
-              Color.alphaBlend(
-                scheme.primary.withValues(alpha: 0.08),
-                scheme.surface,
-              ),
-              scheme.surface,
-            ],
-          ),
-        ),
-        child: SafeArea(
-          child: FadeTransition(
-            opacity: reveal,
-            child: Column(
-              children: [
-                const Spacer(),
-                SlideTransition(
-                  position: Tween(
-                    begin: const Offset(0, 0.08),
-                    end: Offset.zero,
-                  ).animate(reveal),
-                  child: Column(
-                    children: [
-                      Semantics(
-                        label: "Loading Melody",
-                        child: ScaleTransition(
-                          // Zooms toward the viewer as the view fades.
-                          scale: Tween(
-                            begin: 1.0,
-                            end: still ? 1.0 : 1.35,
-                          ).animate(_fade),
-                          child: _PulsingMark(
-                            size: tile,
-                            pulse: _pulse,
-                            settle: _settle,
+      body: Stack(
+        fit: StackFit.expand,
+        children: [
+          _Backdrop(scheme),
+          SafeArea(
+            child: FadeTransition(
+              opacity: reveal,
+              child: Column(
+                children: [
+                  const Spacer(),
+                  SlideTransition(
+                    position: Tween(
+                      begin: const Offset(0, 0.08),
+                      end: Offset.zero,
+                    ).animate(reveal),
+                    child: Column(
+                      children: [
+                        Semantics(
+                          label: "Loading Melody",
+                          child: ScaleTransition(
+                            // Zooms toward the viewer as the view fades.
+                            scale: Tween(
+                              begin: 1.0,
+                              end: still ? 1.0 : 1.35,
+                            ).animate(_fade),
+                            child: _PulsingMark(
+                              size: tile,
+                              pulse: _pulse,
+                              settle: _settle,
+                            ),
                           ),
                         ),
-                      ),
-                      Text(
-                        "Melody",
-                        style: TextStyle(
-                          fontSize: 30,
-                          fontWeight: FontWeight.w800,
-                          letterSpacing: -0.8,
-                          color: scheme.onSurface,
+                        const SizedBox(height: 4),
+                        Text(
+                          "Melody",
+                          style: TextStyle(
+                            fontSize: 30,
+                            fontWeight: FontWeight.w800,
+                            letterSpacing: -0.8,
+                            color: scheme.onSurface,
+                          ),
                         ),
-                      ),
-                      const SizedBox(height: 18),
-                      SizedBox(
-                        width: 168,
-                        child: ClipRRect(
-                          borderRadius: BorderRadius.circular(100),
-                          child: _ProgressBar(fill: _fill, scheme: scheme),
+                        const SizedBox(height: 18),
+                        SizedBox(
+                          width: 168,
+                          child: ClipRRect(
+                            borderRadius: BorderRadius.circular(100),
+                            child: _ProgressBar(fill: _fill, scheme: scheme),
+                          ),
                         ),
-                      ),
-                      const SizedBox(height: 12),
-                      _StageCaption(stage: widget.stage),
-                    ],
+                        const SizedBox(height: 12),
+                        _StageCaption(stage: widget.stage),
+                      ],
+                    ),
                   ),
-                ),
-                Expanded(
-                  child: Align(
-                    alignment: Alignment.bottomCenter,
-                    child: Padding(
-                      padding: const EdgeInsets.fromLTRB(32, 0, 32, 32),
-                      child: ConstrainedBox(
-                        constraints: const BoxConstraints(maxWidth: 520),
-                        child: AnimatedSwitcher(
-                          duration: const Duration(milliseconds: 450),
-                          transitionBuilder: (child, animation) =>
-                              FadeTransition(
-                                opacity: animation,
-                                child: SlideTransition(
-                                  position: Tween(
-                                    begin: const Offset(0, 0.25),
-                                    end: Offset.zero,
-                                  ).animate(animation),
-                                  child: child,
+                  Expanded(
+                    child: Align(
+                      alignment: Alignment.bottomCenter,
+                      child: Padding(
+                        padding: const EdgeInsets.fromLTRB(32, 0, 32, 32),
+                        child: ConstrainedBox(
+                          constraints: const BoxConstraints(maxWidth: 520),
+                          child: AnimatedSwitcher(
+                            duration: const Duration(milliseconds: 700),
+                            switchInCurve: _takeTurns,
+                            switchOutCurve: _takeTurns,
+                            transitionBuilder: (child, animation) =>
+                                FadeTransition(
+                                  opacity: animation,
+                                  child: SlideTransition(
+                                    position: Tween(
+                                      begin: const Offset(0, 0.25),
+                                      end: Offset.zero,
+                                    ).animate(animation),
+                                    child: child,
+                                  ),
                                 ),
-                              ),
-                          child: Text(
-                            _quote,
-                            key: ValueKey(_quote),
-                            textAlign: TextAlign.center,
-                            style: TextStyle(
-                              fontSize: 14,
-                              height: 1.4,
-                              fontStyle: FontStyle.italic,
-                              color: scheme.onSurfaceVariant.withValues(
-                                alpha: 0.85,
+                            child: Text(
+                              _quote,
+                              key: ValueKey(_quote),
+                              textAlign: TextAlign.center,
+                              style: TextStyle(
+                                fontSize: 14,
+                                height: 1.4,
+                                fontStyle: FontStyle.italic,
+                                color: scheme.onSurfaceVariant.withValues(
+                                  alpha: 0.85,
+                                ),
                               ),
                             ),
                           ),
@@ -275,7 +272,49 @@ class _LoadingViewState extends State<LoadingView>
                       ),
                     ),
                   ),
+                ],
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// A soft light behind the mark, fading into the surface.
+///
+/// It is painted small and scaled up. Impeller on Linux in Flutter 3.50 cuts a
+/// radial gradient off 256 logical pixels from its center, leaving a hard
+/// circle in a desktop window.
+class _Backdrop extends StatelessWidget {
+  const _Backdrop(this.scheme);
+
+  final ColorScheme scheme;
+
+  static const _paintedSide = 100.0;
+
+  @override
+  Widget build(BuildContext context) {
+    final size = MediaQuery.sizeOf(context);
+    if (size.isEmpty) return const SizedBox.shrink();
+    return FittedBox(
+      fit: BoxFit.fill,
+      child: SizedBox.fromSize(
+        size: size * (_paintedSide / size.shortestSide),
+        child: DecoratedBox(
+          key: const ValueKey("loading backdrop"),
+          decoration: BoxDecoration(
+            gradient: RadialGradient(
+              // Where the mark sits.
+              center: const Alignment(0, -0.1),
+              radius: 1.1,
+              colors: [
+                Color.alphaBlend(
+                  scheme.primary.withValues(alpha: 0.08),
+                  scheme.surface,
                 ),
+                scheme.surface,
               ],
             ),
           ),
@@ -305,19 +344,23 @@ class _PulsingMark extends StatelessWidget {
   static const _unit = brandMarkGlyph / 24;
 
   /// Each bar's resting height in glyph units, as in the logo, and its wave
-  /// phase.
+  /// phase. The wave starts in the middle and spreads outward, a little
+  /// unevenly.
   static const _bars = [
-    (4.0, 0.0),
-    (12.0, 0.35),
-    (20.0, 0.7),
-    (12.0, 0.15),
-    (4.0, 0.5),
+    (4.0, 0.22),
+    (12.0, 0.1),
+    (20.0, 0.0),
+    (12.0, 0.14),
+    (4.0, 0.28),
   ];
+
+  /// How far a ripple spreads past the tile, as a fraction of its size.
+  static const _reach = 0.55;
 
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    final extent = size * 1.9;
+    final extent = size * (1 + _reach);
     return SizedBox(
       width: extent,
       height: extent,
@@ -328,6 +371,7 @@ class _PulsingMark extends StatelessWidget {
           final calm = settle.value;
           final breath = (0.5 - 0.5 * cos(2 * pi * t)) * (1 - calm);
           return Stack(
+            key: const ValueKey("loading mark"),
             alignment: Alignment.center,
             children: [
               // Two ripples spreading from the tile, half a cycle apart.
@@ -349,12 +393,12 @@ class _PulsingMark extends StatelessWidget {
                         alpha: 0.28 + 0.17 * breath,
                       ),
                       blurRadius: size * (0.28 + 0.14 * breath),
-                      spreadRadius: -size * 0.06,
-                      offset: Offset(0, size * 0.1),
+                      spreadRadius: -size * 0.02,
                     ),
                   ],
                 ),
                 child: Row(
+                  key: const ValueKey("loading bars"),
                   mainAxisAlignment: MainAxisAlignment.center,
                   spacing: size * _unit * 2,
                   children: [
@@ -381,26 +425,28 @@ class _PulsingMark extends StatelessWidget {
   }
 
   /// Two blended waves, so the bars move like music rather than in lockstep.
-  /// Whole-number frequencies keep the loop seamless. In glyph units, kept
-  /// within the glyph's 24-unit box.
+  /// Whole-number frequencies keep the loop seamless. Each bar moves in
+  /// proportion to its resting height, so the mark keeps the logo's shape. In
+  /// glyph units, and never shorter than the bar is wide.
   static double _height(double rest, double phase, double t) {
     final a = sin(2 * pi * (2 * t + phase));
     final b = sin(2 * pi * (3 * t + phase * 1.7));
-    return (rest + 5 * a + 2.5 * b).clamp(2.0, 22.0);
+    return max(2, rest * (0.76 + 0.24 * a + 0.1 * b));
   }
 
+  /// An outline a growing, even distance from the tile. It fades in as it
+  /// leaves the edge and out as it spreads, so none appears or ends abruptly.
   Widget _ripple(ColorScheme scheme, double progress, double strength) {
-    final extent = size * (1 + 0.85 * Curves.easeOut.transform(progress));
+    final gap = size * _reach / 2 * Curves.easeOut.transform(progress);
+    final fade = min(1, progress / 0.3) * (1 - progress);
     return Container(
-      width: extent,
-      height: extent,
+      width: size + gap * 2,
+      height: size + gap * 2,
       decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(extent * brandMarkRadius),
+        borderRadius: BorderRadius.circular(size * brandMarkRadius + gap),
         border: Border.all(
-          color: scheme.primary.withValues(
-            alpha: 0.35 * (1 - progress) * strength,
-          ),
-          width: 2,
+          color: scheme.primary.withValues(alpha: 0.35 * fade * strength),
+          width: 1.5,
         ),
       ),
     );
@@ -446,7 +492,8 @@ class _ProgressBar extends StatelessWidget {
   }
 }
 
-/// The current startup stage, cross-fading as it changes.
+/// The current startup stage. Stages can pass within a few frames, too fast
+/// to fade between.
 class _StageCaption extends StatelessWidget {
   const _StageCaption({required this.stage});
 
@@ -458,10 +505,7 @@ class _StageCaption extends StatelessWidget {
       fontSize: 13,
       color: Theme.of(context).colorScheme.onSurfaceVariant,
     );
-    Widget caption(String text) => AnimatedSwitcher(
-      duration: const Duration(milliseconds: 250),
-      child: Text(text, key: ValueKey(text), style: style),
-    );
+    Widget caption(String text) => Text(text, style: style);
     final stage = this.stage;
     if (stage == null) return caption("Getting your library ready");
     return Semantics(

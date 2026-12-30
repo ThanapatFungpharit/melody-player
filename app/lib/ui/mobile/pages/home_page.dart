@@ -39,20 +39,20 @@ class _MobileHomeState extends State<MobileHome> {
         final playlists = app.services.manager.listPlaylists();
         final home = app.home;
         return scrollPage([
-          MobileHeading(
-            timeGreeting(),
-            subtitle: count == 0
+          PageControls(
+            count == 0
                 ? "Your music, ready when you are."
                 : "${plural(count, "track")} · ${plural(playlists.length, "playlist")}",
-            large: true,
-          ),
-          FilledButton.icon(
-            style: FilledButton.styleFrom(
-              minimumSize: const Size.fromHeight(50),
-            ),
-            onPressed: count > 0 ? home.shuffleLibrary : null,
-            icon: const Icon(Icons.shuffle_rounded),
-            label: const Text("Shuffle your library"),
+            [
+              Tooltip(
+                message: "Shuffle your library",
+                child: FilledButton.icon(
+                  onPressed: count > 0 ? home.shuffleLibrary : null,
+                  icon: const Icon(Icons.shuffle_rounded, size: 20),
+                  label: const Text("Shuffle"),
+                ),
+              ),
+            ],
           ),
           if (recent.isNotEmpty) ...[
             const MobileHeading("Recently played"),

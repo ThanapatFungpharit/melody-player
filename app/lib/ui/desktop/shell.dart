@@ -1,7 +1,12 @@
+import "dart:math";
+
+import "package:flutter/foundation.dart" show clampDouble;
+import "package:flutter/gestures.dart" show DragStartBehavior;
 import "package:flutter/material.dart";
 import "package:flutter/services.dart";
 
 import "../app_state.dart";
+import "../../application/models.dart";
 import "../shared/dialogs.dart";
 import "../shared/format.dart";
 import "../shared/navigation.dart";
@@ -207,6 +212,12 @@ List<_Shortcut> _shortcuts(BuildContext context, MelodyApp app) {
       control: true,
     ),
     key(
+      LogicalKeyboardKey.f11,
+      "F11",
+      "Full-window lyrics",
+      app.toggleFullWindowLyrics,
+    ),
+    key(
       LogicalKeyboardKey.keyD,
       "Ctrl+D",
       "Downloads",
@@ -227,12 +238,7 @@ List<_Shortcut> _shortcuts(BuildContext context, MelodyApp app) {
       () => app.openPanel(AppPanel.settings),
       control: true,
     ),
-    key(
-      LogicalKeyboardKey.escape,
-      "Esc",
-      "Close the open panel",
-      app.closePanel,
-    ),
+    key(LogicalKeyboardKey.escape, "Esc", "Close the open panel", app.back),
     key(
       LogicalKeyboardKey.slash,
       "Ctrl+/",
@@ -296,7 +302,8 @@ class DesktopShell extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final extended = MediaQuery.sizeOf(context).width >= 1180;
+    // Narrower windows have no room for the sidebar's labels.
+    final roomy = MediaQuery.sizeOf(context).width >= 1180;
     return Shortcuts(
       shortcuts: {
         for (final shortcut in _shortcuts(context, app))
@@ -311,12 +318,27 @@ class DesktopShell extends StatelessWidget {
             body: SafeArea(
               child: Padding(
                 padding: const EdgeInsets.only(top: 8, right: 8),
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    _Sidebar(app, extended: extended),
-                    Expanded(child: _Workspace(app)),
-                  ],
+                child: Watch(
+                  [app.desktopLayout, app.fullWindowLyrics],
+                  builder: (context) => Row(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      if (app.fullWindowLyrics.value)
+                        const SizedBox(width: 8)
+                      else
+                        _Sidebar(
+                          app,
+                          extended:
+                              roomy &&
+                              !app.desktopLayout.value.sidebarCollapsed,
+                          collapsible: roomy,
+                        ),
+                      Expanded(
+                        key: const ValueKey("workspace"),
+                        child: _Workspace(app),
+                      ),
+                    ],
+                  ),
                 ),
               ),
             ),
@@ -333,28 +355,58 @@ class DesktopShell extends StatelessWidget {
   }
 }
 
-class _Workspace extends StatelessWidget {
+class _Workspace extends StatefulWidget {
   const _Workspace(this.app);
 
   final MelodyApp app;
 
   @override
-  Widget build(BuildContext context) {
+  State<_Workspace> createState() => _WorkspaceState();
+}
+
+class _WorkspaceState extends State<_Workspace> {
+  /// The least width a page keeps beside a docked panel.
+  static const _minContentWidth = 560.0;
+
+  /// Between the page and a docked panel; dragging it resizes the panel.
+  static const _gap = 8.0;
+
+  /// The panel's width while its edge is dragged, saved once let go.
+  double? _dragged;
+
+  MelodyApp get app => widget.app;
+
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, constraints) => Watch([
+      app.activePanel,
+      app.desktopLayout,
+      app.fullWindowLyrics,
+    ], builder: (context) => _build(context, constraints.maxWidth)),
+  );
+
+  Widget _build(BuildContext context, double width) {
     final scheme = context.colors;
-    final width = MediaQuery.sizeOf(context).width;
-    return ValueListenableBuilder(
-      valueListenable: app.activePanel,
-      builder: (context, panel, _) {
-        // Only the queue and lyrics dock beside the content, and only on
-        // wide windows.
-        final docked =
-            (panel == AppPanel.queue || panel == AppPanel.lyrics) &&
-            width >= 1400;
-        final showContent = panel == null || docked;
-        Widget surface(
-          Widget child, {
-          EdgeInsets padding = const EdgeInsets.fromLTRB(36, 32, 36, 24),
-        }) => Container(
+    final layout = app.desktopLayout.value;
+    final panel = app.activePanel.value;
+    final widest = width - _gap - _minContentWidth;
+    final fits = widest >= DesktopLayout.minPanelWidth;
+    // Only the queue and lyrics dock beside the content.
+    final docked =
+        fits &&
+        !app.fullWindowLyrics.value &&
+        switch (panel) {
+          AppPanel.lyrics => _beside(context, layout.lyrics),
+          AppPanel.queue => _beside(context, layout.queue),
+          _ => false,
+        };
+    const narrowest = DesktopLayout.minPanelWidth + 0.0;
+    double shown(double panelWidth) =>
+        clampDouble(panelWidth, narrowest, max(widest, narrowest));
+    final panelWidth = shown(_dragged ?? layout.panelWidth.toDouble());
+    final showContent = panel == null || docked;
+    Widget surface(Widget child, {EdgeInsets padding = workspacePadding}) =>
+        Container(
           padding: padding,
           clipBehavior: Clip.antiAlias,
           decoration: BoxDecoration(
@@ -363,28 +415,42 @@ class _Workspace extends StatelessWidget {
           ),
           child: child,
         );
-        // Content keeps its key while a docked panel comes and goes, so
-        // the page is not rebuilt; a full-size panel fades over it.
-        return PageSwitcher(
-          child: showContent
-              ? Row(
-                  key: const ValueKey("content"),
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Expanded(child: surface(_Content(app))),
-                    _dock(
-                      docked
-                          ? SizedBox(
-                              key: const ValueKey("dock"),
-                              width: 428,
-                              height: double.infinity,
-                              child: Padding(
-                                padding: const EdgeInsets.only(left: 8),
+    // Content keeps its key while a docked panel comes and goes, so
+    // the page is not rebuilt; a full-size panel fades over it.
+    return PageSwitcher(
+      child: showContent
+          ? Row(
+              key: const ValueKey("content"),
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Expanded(child: surface(_Content(app))),
+                _dock(
+                  docked
+                      ? SizedBox(
+                          key: const ValueKey("dock"),
+                          width: _gap + panelWidth,
+                          height: double.infinity,
+                          child: Row(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              _ResizeHandle(
+                                width: _gap,
+                                panelWidth: panelWidth,
+                                onResize: (value) =>
+                                    setState(() => _dragged = value),
+                                onDone: () => _saveDragged(shown),
+                                onReset: () => app.arrangeDesktop(
+                                  (layout) => layout.copyWith(
+                                    panelWidth: DesktopLayout.defaultPanelWidth,
+                                  ),
+                                ),
+                              ),
+                              Expanded(
                                 child: surface(
                                   PageSwitcher(
                                     child: KeyedSubtree(
                                       key: ValueKey(panel),
-                                      child: _panel(panel!),
+                                      child: _panel(panel!, PanelView.side),
                                     ),
                                   ),
                                   padding: const EdgeInsets.fromLTRB(
@@ -395,18 +461,36 @@ class _Workspace extends StatelessWidget {
                                   ),
                                 ),
                               ),
-                            )
-                          : const SizedBox.shrink(key: ValueKey("none")),
-                    ),
-                  ],
-                )
-              : KeyedSubtree(
-                  key: ValueKey(panel),
-                  child: surface(_panel(panel)),
+                            ],
+                          ),
+                        )
+                      : const SizedBox.shrink(key: ValueKey("none")),
                 ),
-        );
-      },
+              ],
+            )
+          : KeyedSubtree(
+              key: ValueKey(panel),
+              child: surface(
+                _panel(panel, fits ? PanelView.expanded : PanelView.only),
+              ),
+            ),
     );
+  }
+
+  bool _beside(BuildContext context, PanelPlacement placement) =>
+      switch (placement) {
+        PanelPlacement.side => true,
+        PanelPlacement.expanded => false,
+        PanelPlacement.automatic => MediaQuery.sizeOf(context).width >= 1400,
+      };
+
+  void _saveDragged(double Function(double panelWidth) shown) {
+    final dragged = _dragged;
+    if (dragged == null) return;
+    app.arrangeDesktop(
+      (layout) => layout.copyWith(panelWidth: shown(dragged).round()),
+    );
+    setState(() => _dragged = null);
   }
 
   /// Slides the docked panel in from the edge, narrowing the content.
@@ -427,13 +511,130 @@ class _Workspace extends StatelessWidget {
     child: child,
   );
 
-  Widget _panel(AppPanel panel) => switch (panel) {
-    AppPanel.queue => QueuePanel(app),
-    AppPanel.lyrics => LyricsPanel(app),
+  Widget _panel(AppPanel panel, PanelView view) => switch (panel) {
+    AppPanel.queue => QueuePanel(app, view: view),
+    AppPanel.lyrics => LyricsPanel(app, view: view),
     AppPanel.downloads => DownloadsPanel(app),
     AppPanel.settings || AppPanel.player => SettingsPanel(app),
     AppPanel.statistics => StatisticsPanel(app),
   };
+}
+
+/// How a panel that follows playback is shown.
+enum PanelView {
+  /// Beside the page.
+  side,
+
+  /// Over the page, with room to go beside it.
+  expanded,
+
+  /// Over the page, because the window has no room for both.
+  only,
+}
+
+/// Moves a panel between the side and the whole page area.
+class PanelExpandButton extends StatelessWidget {
+  const PanelExpandButton({
+    super.key,
+    required this.view,
+    required this.onChanged,
+  });
+
+  final PanelView view;
+  final ValueChanged<PanelPlacement> onChanged;
+
+  @override
+  Widget build(BuildContext context) => view == PanelView.side
+      ? IconButton(
+          onPressed: () => onChanged(PanelPlacement.expanded),
+          tooltip: "Expand",
+          icon: const Icon(Icons.open_in_full_rounded, size: 20),
+        )
+      : IconButton(
+          onPressed: () => onChanged(PanelPlacement.side),
+          tooltip: "Show beside the page",
+          icon: const Icon(Icons.close_fullscreen_rounded, size: 20),
+        );
+}
+
+/// The gap beside a docked panel. Dragging it resizes the panel, and a double
+/// click restores the usual width.
+class _ResizeHandle extends StatefulWidget {
+  const _ResizeHandle({
+    required this.width,
+    required this.panelWidth,
+    required this.onResize,
+    required this.onDone,
+    required this.onReset,
+  });
+
+  final double width;
+  final double panelWidth;
+  final ValueChanged<double> onResize;
+  final VoidCallback onDone;
+  final VoidCallback onReset;
+
+  @override
+  State<_ResizeHandle> createState() => _ResizeHandleState();
+}
+
+class _ResizeHandleState extends State<_ResizeHandle> {
+  bool _hovered = false;
+
+  /// The pointer's position and the panel's width where the drag began. The
+  /// handle moves as it is dragged, so steps would drift from the pointer.
+  (double, double)? _start;
+
+  void _done() {
+    setState(() => _start = null);
+    widget.onDone();
+  }
+
+  @override
+  Widget build(BuildContext context) => Tooltip(
+    message: "Drag to resize, double-click to reset",
+    waitDuration: const Duration(milliseconds: 700),
+    child: MouseRegion(
+      cursor: SystemMouseCursors.resizeLeftRight,
+      onEnter: (_) => setState(() => _hovered = true),
+      onExit: (_) => setState(() => _hovered = false),
+      child: GestureDetector(
+        key: const ValueKey("panel edge"),
+        behavior: HitTestBehavior.opaque,
+        dragStartBehavior: DragStartBehavior.down,
+        onDoubleTap: widget.onReset,
+        onHorizontalDragStart: (details) => setState(
+          () => _start = (details.globalPosition.dx, widget.panelWidth),
+        ),
+        onHorizontalDragUpdate: (details) {
+          final (x, width) = _start!;
+          widget.onResize(width + x - details.globalPosition.dx);
+        },
+        onHorizontalDragEnd: (_) => _done(),
+        onHorizontalDragCancel: () {
+          if (_start != null) _done();
+        },
+        child: SizedBox(
+          width: widget.width,
+          child: Center(
+            child: AnimatedContainer(
+              duration: const Duration(milliseconds: 120),
+              width: 3,
+              height: 48,
+              decoration: BoxDecoration(
+                color: _start != null
+                    ? context.colors.primary
+                    : context.colors.onSurfaceVariant.withValues(
+                        alpha: _hovered ? 0.9 : 0.35,
+                      ),
+                borderRadius: BorderRadius.circular(2),
+              ),
+            ),
+          ),
+        ),
+      ),
+    ),
+  );
 }
 
 class _Content extends StatelessWidget {
@@ -459,10 +660,17 @@ class _Content extends StatelessWidget {
 }
 
 class _Sidebar extends StatelessWidget {
-  const _Sidebar(this.app, {required this.extended});
+  const _Sidebar(this.app, {required this.extended, required this.collapsible});
 
   final MelodyApp app;
   final bool extended;
+
+  /// Whether the window has room for the labels, so they can be hidden.
+  final bool collapsible;
+
+  void _collapse(bool collapsed) => app.arrangeDesktop(
+    (layout) => layout.copyWith(sidebarCollapsed: collapsed),
+  );
 
   @override
   Widget build(BuildContext context) {
@@ -503,17 +711,35 @@ class _Sidebar extends StatelessWidget {
                     spacing: 10,
                     children: [
                       const BrandMark(),
-                      if (extended)
-                        Text(
-                          "Melody",
-                          style: context.text.titleLarge!.copyWith(
-                            fontWeight: FontWeight.w800,
-                            letterSpacing: -0.6,
+                      if (extended) ...[
+                        Expanded(
+                          child: Text(
+                            "Melody",
+                            style: context.text.titleLarge!.copyWith(
+                              fontWeight: FontWeight.w800,
+                              letterSpacing: -0.6,
+                            ),
                           ),
                         ),
+                        IconButton(
+                          onPressed: () => _collapse(true),
+                          tooltip: "Collapse the sidebar",
+                          iconSize: 20,
+                          visualDensity: VisualDensity.compact,
+                          icon: const Icon(Icons.menu_open_rounded),
+                        ),
+                      ],
                     ],
                   ),
                 ),
+                if (collapsible && !extended)
+                  _SidebarButton(
+                    label: "Expand the sidebar",
+                    icon: Icons.menu_rounded,
+                    selected: false,
+                    extended: false,
+                    onPressed: () => _collapse(false),
+                  ),
                 for (final (index, destination)
                     in navigationDestinations.indexed)
                   _SidebarButton(
@@ -639,9 +865,7 @@ class _SidebarPlaylists extends StatelessWidget {
                           ),
                           Text(
                             plural(count, "track"),
-                            style: context.text.bodySmall!.copyWith(
-                              fontSize: 11.5,
-                            ),
+                            style: context.text.bodySmall,
                           ),
                         ],
                       ),
@@ -757,7 +981,8 @@ class _SidebarButton extends StatelessWidget {
   }
 }
 
-/// Title row for utility panels, with a close button.
+/// Title row for utility panels. Those that open over or beside the page have
+/// a close button; the sidebar's own pages don't.
 class ContextHeader extends StatelessWidget {
   const ContextHeader(
     this.app,
@@ -766,6 +991,7 @@ class ContextHeader extends StatelessWidget {
     super.key,
     this.actions = const [],
     this.compact = false,
+    this.closable = true,
   });
 
   final MelodyApp app;
@@ -775,6 +1001,7 @@ class ContextHeader extends StatelessWidget {
 
   /// Docked panels use a smaller title.
   final bool compact;
+  final bool closable;
 
   @override
   Widget build(BuildContext context) => Row(
@@ -799,11 +1026,12 @@ class ContextHeader extends StatelessWidget {
             : Heading(title, subtitle),
       ),
       ...actions,
-      IconButton(
-        onPressed: app.closePanel,
-        tooltip: "Close (Esc)",
-        icon: const Icon(Icons.close_rounded),
-      ),
+      if (closable)
+        IconButton(
+          onPressed: app.closePanel,
+          tooltip: "Close (Esc)",
+          icon: const Icon(Icons.close_rounded),
+        ),
     ],
   );
 }

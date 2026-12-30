@@ -37,10 +37,7 @@ class _MobileSettingsState extends State<MobileSettings> {
           section.mobileTitle,
           style: const TextStyle(fontWeight: FontWeight.bold),
         ),
-        subtitle: Text(
-          section.mobileSubtitle,
-          style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant),
-        ),
+        subtitle: Text(section.mobileSubtitle, style: context.text.bodySmall),
         leading: Icon(section.icon, color: color),
         tilePadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
         childrenPadding: const EdgeInsets.fromLTRB(16, 3, 16, 16),
@@ -67,13 +64,7 @@ class _MobileSettingsState extends State<MobileSettings> {
             "Settings",
             subtitle: "Make Melody feel like yours.",
             large: true,
-            actions: [
-              TouchIconButton(
-                Icons.arrow_back_rounded,
-                "Back",
-                () => Navigator.of(context).maybePop(),
-              ),
-            ],
+            onBack: () => Navigator.of(context).maybePop(),
           ),
           tile(appearanceSettings(context, app)),
           tile(soundSettings(context, app)),

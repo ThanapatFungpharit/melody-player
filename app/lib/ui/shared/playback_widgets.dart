@@ -164,6 +164,16 @@ class _LivePositionState extends State<LivePosition> {
   }
 }
 
+/// The accent-colored slider the player's seek bar and volume share.
+SliderThemeData accentSlider(BuildContext context) {
+  final accent = Theme.of(context).colorScheme.primary;
+  return SliderTheme.of(context).copyWith(
+    activeTrackColor: accent,
+    thumbColor: accent,
+    overlayColor: accent.withValues(alpha: 0.12),
+  );
+}
+
 /// Seek slider that keeps the user's drag position until release. Inline
 /// puts the times beside the track; [stacked] puts them underneath.
 class SeekBar extends StatefulWidget {
@@ -217,10 +227,7 @@ class _SeekBarState extends State<SeekBar> {
           style: style,
         );
         final slider = SliderTheme(
-          data: SliderTheme.of(context).copyWith(
-            activeTrackColor: scheme.primary,
-            thumbColor: scheme.primary,
-            overlayColor: scheme.primary.withValues(alpha: 0.12),
+          data: accentSlider(context).copyWith(
             trackHeight: widget.stacked ? 5 : 4,
             padding: widget.stacked ? EdgeInsets.zero : null,
           ),
