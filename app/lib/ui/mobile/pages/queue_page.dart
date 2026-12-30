@@ -87,13 +87,7 @@ class _MobileQueueState extends State<MobileQueue> {
               "Queue",
               subtitle: "${queue.items.length} tracks · ${mode.label}",
               large: true,
-              actions: [
-                TouchIconButton(
-                  Icons.arrow_back_rounded,
-                  "Back",
-                  () => Navigator.of(context).maybePop(),
-                ),
-              ],
+              onBack: () => Navigator.of(context).maybePop(),
             ),
             if (queue.items.isNotEmpty) ...[
               Wrap(

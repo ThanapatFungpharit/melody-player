@@ -158,32 +158,45 @@ class _LibraryPageState extends State<LibraryPage> {
                       Icons.library_music_rounded,
                       "Nothing matches this view. Search for music or add local files.",
                     )
-                  : Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        TrackListHeader(
-                          numbered: !library.selecting,
-                          leadingWidth: library.selecting ? 48 : 0,
-                          trailingWidth: 48 + 40 + 8,
-                        ),
-                        const SizedBox(height: 8),
-                        Expanded(
-                          child: ListView.builder(
-                            itemCount: ids.length,
-                            prototypeItem: TrackListRow(
-                              app: app,
-                              number: 1,
-                              title: LazyShelf.sampleText,
-                              subtitle: LazyShelf.sampleText,
-                              artwork: "",
-                              favorite: false,
-                              trailing: [ActionMenu(() => const [])],
+                  : LayoutBuilder(
+                      builder: (context, constraints) {
+                        final showAlbum =
+                            constraints.maxWidth >= albumColumnMinWidth;
+                        return Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            TrackListHeader(
+                              numbered: !library.selecting,
+                              leadingWidth: library.selecting
+                                  ? selectBoxWidth
+                                  : 0,
+                              showAlbum: showAlbum,
                             ),
-                            itemBuilder: (context, index) =>
-                                LibraryTrackRow(app, ids[index], index),
-                          ),
-                        ),
-                      ],
+                            const SizedBox(height: 8),
+                            Expanded(
+                              child: ListView.builder(
+                                itemCount: ids.length,
+                                prototypeItem: TrackListRow(
+                                  app: app,
+                                  number: 1,
+                                  title: LazyShelf.sampleText,
+                                  subtitle: LazyShelf.sampleText,
+                                  artwork: "",
+                                  favorite: false,
+                                  menu: () => const [],
+                                ),
+                                itemBuilder: (context, index) =>
+                                    LibraryTrackRow(
+                                      app,
+                                      ids[index],
+                                      index,
+                                      showAlbum: showAlbum,
+                                    ),
+                              ),
+                            ),
+                          ],
+                        );
+                      },
                     ),
             ),
           ],
@@ -232,13 +245,20 @@ class _SelectionBar extends StatelessWidget {
 }
 
 class LibraryTrackRow extends StatelessWidget {
-  const LibraryTrackRow(this.app, this.trackId, this.index, {super.key});
+  const LibraryTrackRow(
+    this.app,
+    this.trackId,
+    this.index, {
+    super.key,
+    this.showAlbum = false,
+  });
 
   final MelodyApp app;
   final String trackId;
 
   /// Where the track is among the visible ones.
   final int index;
+  final bool showAlbum;
 
   @override
   Widget build(BuildContext context) {
@@ -252,14 +272,18 @@ class LibraryTrackRow extends StatelessWidget {
       app: app,
       number: selecting ? null : index + 1,
       leading: selecting
-          ? Checkbox(
-              value: library.selected.contains(trackId),
-              onChanged: (_) => library.toggleSelected(trackId),
+          ? SizedBox(
+              width: selectBoxWidth,
+              child: Checkbox(
+                value: library.selected.contains(trackId),
+                onChanged: (_) => library.toggleSelected(trackId),
+              ),
             )
           : null,
       title: track.displayTitle,
       subtitle: details.credit,
       artwork: app.services.library.artwork(trackId),
+      album: showAlbum ? details.album : null,
       duration: formatDuration(details.duration),
       favorite: details.favorite,
       onFavorite: () => app.toggleFavorite(trackId),
@@ -267,9 +291,7 @@ class LibraryTrackRow extends StatelessWidget {
       onPlay: selecting ? null : () => library.playFrom(index),
       playTooltip: "Play from here",
       current: app.playback.currentTrackId == trackId,
-      trailing: [
-        ActionMenu(() => libraryTrackActions(context, app, track, details)),
-      ],
+      menu: () => libraryTrackActions(context, app, track, details),
     );
   }
 }

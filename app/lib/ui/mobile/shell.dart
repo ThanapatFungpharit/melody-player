@@ -1,6 +1,7 @@
 import "package:flutter/material.dart";
 
 import "../app_state.dart";
+import "../shared/format.dart";
 import "../shared/navigation.dart";
 import "../shared/theme.dart";
 import "../shared/widgets.dart";
@@ -47,17 +48,7 @@ class MobileShell extends StatelessWidget {
                   child: Row(
                     spacing: 2,
                     children: [
-                      const BrandMark(size: 30),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: Text(
-                          "Melody",
-                          style: context.text.titleLarge!.copyWith(
-                            fontWeight: FontWeight.w800,
-                            letterSpacing: -0.6,
-                          ),
-                        ),
-                      ),
+                      Expanded(child: AppBarTitle(app, index)),
                       ListenableBuilder(
                         listenable: app.services.downloads,
                         builder: (context, _) {
@@ -160,4 +151,53 @@ class MobileShell extends StatelessWidget {
       ),
     );
   }
+}
+
+/// The open tab's title, led by a back button inside a playlist. It shrinks to
+/// fit beside the bar's buttons, so it is never cut off.
+class AppBarTitle extends StatelessWidget {
+  const AppBarTitle(this.app, this.index, {super.key});
+
+  final MelodyApp app;
+  final int index;
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: app.playlists,
+    builder: (context, _) {
+      final open = app.playlists.selectedPlaylistId;
+      final inPlaylist =
+          index == 3 && open != null && app.playlists.exists(open);
+      return Row(
+        children: [
+          if (inPlaylist)
+            Transform.translate(
+              offset: const Offset(-12, 0),
+              child: TouchIconButton(
+                Icons.arrow_back_rounded,
+                "All playlists",
+                app.playlists.closePlaylist,
+              ),
+            ),
+          Expanded(
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              alignment: Alignment.centerLeft,
+              child: Semantics(
+                header: true,
+                child: Text(
+                  index == 0
+                      ? timeGreeting()
+                      : navigationDestinations[index].label,
+                  style: context.text.headlineSmall!.copyWith(
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ],
+      );
+    },
+  );
 }

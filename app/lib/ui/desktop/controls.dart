@@ -7,6 +7,24 @@ import "../shared/actions.dart";
 import "../shared/theme.dart";
 import "../shared/widgets.dart";
 
+/// The room between the workspace's edge and its page.
+const workspacePadding = EdgeInsets.fromLTRB(36, 32, 36, 24);
+
+/// The narrowest track list with room for an album column.
+const albumColumnMinWidth = 900.0;
+
+// Track list cells, which the header's labels line up with. They are fixed
+// because a button's own size differs between platforms.
+const _numberWidth = 36.0;
+const _coverSize = 44.0;
+const _cellGap = 14.0;
+const _durationWidth = 76.0;
+const _favoriteWidth = 48.0;
+const _menuWidth = 48.0;
+
+/// The width a [TrackListRow] checkbox takes as its leading control.
+const selectBoxWidth = 48.0;
+
 /// A page title with an optional small eyebrow and a subtitle.
 class Heading extends StatelessWidget {
   const Heading(this.title, this.subtitle, {super.key, this.eyebrow = ""});
@@ -341,18 +359,19 @@ class CoverCard extends StatelessWidget {
   }
 }
 
-/// Column labels above a [TrackListRow] list.
+/// Column labels above a list of [TrackListRow]s with a duration, a favorite,
+/// and a menu.
 class TrackListHeader extends StatelessWidget {
   const TrackListHeader({
     super.key,
     this.numbered = true,
     this.leadingWidth = 0,
-    this.trailingWidth = 120,
+    this.showAlbum = false,
   });
 
   final bool numbered;
   final double leadingWidth;
-  final double trailingWidth;
+  final bool showAlbum;
 
   @override
   Widget build(BuildContext context) {
@@ -367,15 +386,21 @@ class TrackListHeader extends StatelessWidget {
       child: Row(
         children: [
           SizedBox(width: leadingWidth),
-          if (numbered)
+          if (numbered) ...[
             SizedBox(
-              width: 36,
+              width: _numberWidth,
               child: Text("#", textAlign: TextAlign.center, style: style),
             ),
-          const SizedBox(width: 14 + 44),
-          Expanded(child: Text("TITLE", style: style)),
+            const SizedBox(width: _cellGap),
+          ],
+          const SizedBox(width: _coverSize + _cellGap),
+          Expanded(flex: 3, child: Text("TITLE", style: style)),
+          if (showAlbum) ...[
+            const SizedBox(width: _cellGap),
+            Expanded(flex: 2, child: Text("ALBUM", style: style)),
+          ],
           SizedBox(
-            width: 76,
+            width: _durationWidth,
             child: Align(
               alignment: Alignment.centerRight,
               child: Icon(
@@ -385,7 +410,7 @@ class TrackListHeader extends StatelessWidget {
               ),
             ),
           ),
-          SizedBox(width: trailingWidth),
+          const SizedBox(width: _favoriteWidth + _menuWidth),
         ],
       ),
     );
@@ -403,6 +428,7 @@ class TrackListRow extends StatelessWidget {
     required this.artwork,
     this.number,
     this.leading,
+    this.album,
     this.duration = "",
     this.status = "",
     this.statusHighlight = false,
@@ -412,6 +438,7 @@ class TrackListRow extends StatelessWidget {
     this.onPlay,
     this.playTooltip = "Play",
     this.trailing = const [],
+    required this.menu,
     this.current = false,
     this.playlist = false,
   });
@@ -422,6 +449,9 @@ class TrackListRow extends StatelessWidget {
   final String artwork;
   final int? number;
   final Widget? leading;
+
+  /// The album column's text; null leaves the column out.
+  final String? album;
   final String duration;
   final String status;
   final bool statusHighlight;
@@ -431,6 +461,9 @@ class TrackListRow extends StatelessWidget {
   final VoidCallback? onPlay;
   final String playTooltip;
   final List<Widget> trailing;
+
+  /// The actions behind the row's "more" button.
+  final List<MenuAction> Function() menu;
   final bool current;
   final bool playlist;
 
@@ -457,7 +490,7 @@ class TrackListRow extends StatelessWidget {
           numberCell = const SizedBox.shrink();
         } else {
           numberCell = SizedBox(
-            width: 36,
+            width: _numberWidth,
             height: 40,
             child: Stack(
               alignment: Alignment.center,
@@ -498,16 +531,17 @@ class TrackListRow extends StatelessWidget {
               children: [
                 ?leading,
                 numberCell,
-                SizedBox(width: number == null ? 0 : 14),
+                SizedBox(width: number == null ? 0 : _cellGap),
                 Artwork(
                   app,
                   artwork,
-                  size: 44,
+                  size: _coverSize,
                   seed: title,
                   playlist: playlist,
                 ),
-                const SizedBox(width: 14),
+                const SizedBox(width: _cellGap),
                 Expanded(
+                  flex: 3,
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     spacing: 2,
@@ -531,8 +565,8 @@ class TrackListRow extends StatelessWidget {
                           status,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
-                          style: context.text.labelMedium!.copyWith(
-                            fontSize: 11,
+                          style: context.text.bodySmall!.copyWith(
+                            fontWeight: FontWeight.w600,
                             color: statusHighlight
                                 ? scheme.primary
                                 : scheme.onSurfaceVariant,
@@ -541,9 +575,21 @@ class TrackListRow extends StatelessWidget {
                     ],
                   ),
                 ),
+                if (album case final album?) ...[
+                  const SizedBox(width: _cellGap),
+                  Expanded(
+                    flex: 2,
+                    child: Text(
+                      album,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: context.text.bodySmall,
+                    ),
+                  ),
+                ],
                 if (duration.isNotEmpty)
                   SizedBox(
-                    width: 76,
+                    width: _durationWidth,
                     child: Text(
                       duration,
                       maxLines: 1,
@@ -555,8 +601,9 @@ class TrackListRow extends StatelessWidget {
                     ),
                   ),
                 if (favorite != null)
-                  Padding(
-                    padding: const EdgeInsets.only(left: 8),
+                  Container(
+                    width: _favoriteWidth,
+                    alignment: Alignment.centerRight,
                     child: Opacity(
                       opacity: hovered || isFavorite ? 1 : 0,
                       child: IconButton(
@@ -577,6 +624,7 @@ class TrackListRow extends StatelessWidget {
                   ),
                 if (number == null && onPlay != null) play,
                 ...trailing,
+                SizedBox(width: _menuWidth, child: ActionMenu(menu)),
               ],
             ),
           ),

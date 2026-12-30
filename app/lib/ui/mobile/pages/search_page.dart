@@ -3,6 +3,7 @@ import "package:flutter/material.dart";
 import "../../app_state.dart";
 import "../../shared/actions.dart";
 import "../../shared/dialogs.dart";
+import "../../shared/theme.dart";
 import "../../shared/widgets.dart";
 import "../controls.dart";
 
@@ -41,7 +42,6 @@ class _MobileSearchState extends State<MobileSearch> {
   Widget build(BuildContext context) {
     final app = widget.app;
     final search = app.search;
-    final muted = Theme.of(context).colorScheme.onSurfaceVariant;
     return Watch(
       [search, app.libraryRevision],
       builder: (context) {
@@ -80,22 +80,6 @@ class _MobileSearchState extends State<MobileSearch> {
           );
         }
         return scrollPage([
-          MobileHeading(
-            "Search",
-            large: true,
-            actions: [
-              MoreButton(
-                "Search actions",
-                () => [
-                  MenuAction(
-                    "Download multiple links",
-                    Icons.download_rounded,
-                    () => showBatchDownloadDialog(context, app),
-                  ),
-                ],
-              ),
-            ],
-          ),
           Row(
             spacing: 4,
             children: [
@@ -131,13 +115,24 @@ class _MobileSearchState extends State<MobileSearch> {
               ),
             ],
           ),
-          Text(
+          PageControls(
             search.status ??
                 "Search ${search.sourceLabel} or paste a playlist link.",
-            style: TextStyle(fontSize: 12, color: muted),
+            [
+              MoreButton(
+                "Search actions",
+                () => [
+                  MenuAction(
+                    "Download multiple links",
+                    Icons.download_rounded,
+                    () => showBatchDownloadDialog(context, app),
+                  ),
+                ],
+              ),
+            ],
           ),
           if (search.sourceNote case final note?)
-            Text(note, style: TextStyle(fontSize: 12, color: muted)),
+            Text(note, style: context.text.bodySmall),
           if (search.showsPlaylist)
             OutlinedButton.icon(
               onPressed: search.importPastedPlaylist,

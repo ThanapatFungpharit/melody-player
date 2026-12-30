@@ -10,6 +10,7 @@ import "../shared/theme.dart";
 import "../shared/widgets.dart";
 
 /// A page title ([large]) or section title with optional trailing actions.
+/// [onBack] leads the title with a back button.
 class MobileHeading extends StatelessWidget {
   const MobileHeading(
     this.title, {
@@ -17,12 +18,14 @@ class MobileHeading extends StatelessWidget {
     this.subtitle = "",
     this.actions = const [],
     this.large = false,
+    this.onBack,
   });
 
   final String title;
   final String subtitle;
   final List<Widget> actions;
   final bool large;
+  final VoidCallback? onBack;
 
   @override
   Widget build(BuildContext context) => Padding(
@@ -30,6 +33,8 @@ class MobileHeading extends StatelessWidget {
     child: Row(
       spacing: 4,
       children: [
+        if (onBack != null)
+          TouchIconButton(Icons.arrow_back_rounded, "Back", onBack),
         Expanded(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -51,6 +56,30 @@ class MobileHeading extends StatelessWidget {
         ...actions,
       ],
     ),
+  );
+}
+
+/// A page's [summary] beside the compact controls that act on the whole page.
+class PageControls extends StatelessWidget {
+  const PageControls(this.summary, this.actions, {super.key});
+
+  final String summary;
+  final List<Widget> actions;
+
+  @override
+  Widget build(BuildContext context) => Row(
+    spacing: 4,
+    children: [
+      Expanded(
+        child: Text(
+          summary,
+          maxLines: 2,
+          overflow: TextOverflow.ellipsis,
+          style: context.text.bodySmall,
+        ),
+      ),
+      ...actions,
+    ],
   );
 }
 

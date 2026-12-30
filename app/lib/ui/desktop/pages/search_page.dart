@@ -318,10 +318,8 @@ class SearchResultRow extends StatelessWidget {
       favorite: app.search.isFavorite(result),
       onFavorite: () => app.search.actOnResult(result, TrackAction.favorite),
       onPlay: () => app.search.playResult(result),
-      trailing: [
-        _downloadAction(context, app, result, local),
-        ActionMenu(() => searchResultActions(context, app, result)),
-      ],
+      trailing: [_downloadAction(context, app, result, local)],
+      menu: () => searchResultActions(context, app, result),
     );
   }
 }

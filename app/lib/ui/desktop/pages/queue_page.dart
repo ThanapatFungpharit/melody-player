@@ -135,7 +135,7 @@ class _QueuePanelState extends State<QueuePanel> {
                           status: "Queued",
                           favorite: false,
                           onPlay: () {},
-                          trailing: [ActionMenu(() => const [])],
+                          menu: () => const [],
                         ),
                         onReorderItem: (oldIndex, newIndex) =>
                             app.playback.reorderQueue(
@@ -194,12 +194,8 @@ class _QueuePanelState extends State<QueuePanel> {
                             onFavorite: () => app.toggleFavorite(trackId),
                             onPlay: () => app.playback.playQueueIndex(index),
                             playTooltip: "Play from here",
-                            trailing: [
-                              ActionMenu(
-                                () =>
-                                    queueRowActions(context, app, index, track),
-                              ),
-                            ],
+                            menu: () =>
+                                queueRowActions(context, app, index, track),
                           );
                         },
                       ),

@@ -52,6 +52,7 @@ class DownloadsPanel extends StatelessWidget {
             app,
             "Downloads",
             "Save it here. Take it with you.",
+            closable: false,
             actions: [
               TextButton.icon(
                 onPressed: failed == 0 ? null : () => retryFailed(app),

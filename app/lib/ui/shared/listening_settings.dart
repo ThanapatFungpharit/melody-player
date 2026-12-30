@@ -6,13 +6,10 @@ import "../../core/errors.dart" show failureMessage;
 import "../app_state.dart";
 import "format.dart" show plural;
 import "settings_sections.dart" show SettingsSection;
+import "theme.dart";
 
 Widget _note(BuildContext context, String text) =>
-    Text(text, style: TextStyle(fontSize: 12, color: context.colorsVariant));
-
-extension on BuildContext {
-  Color get colorsVariant => Theme.of(this).colorScheme.onSurfaceVariant;
-}
+    Text(text, style: context.text.bodySmall);
 
 String _db(double value) =>
     "${value > 0

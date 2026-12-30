@@ -3,6 +3,8 @@ import "dart:async";
 import "dart:convert";
 import "dart:io";
 
+import "package:flutter/foundation.dart"
+    show debugDefaultTargetPlatformOverride;
 import "package:flutter/material.dart";
 import "package:flutter/rendering.dart";
 import "package:flutter/services.dart";
@@ -36,7 +38,7 @@ import "package:melody/ui/mobile/player.dart";
 import "package:melody/ui/mobile/shell.dart";
 import "package:melody/ui/shared/dialogs.dart";
 import "package:melody/ui/shared/actions.dart"
-    show playlistActions, queueDropSlot;
+    show MenuAction, currentTrackActions, playlistActions, queueDropSlot;
 import "package:melody/platform/power.dart";
 import "package:melody/ui/shared/listening_settings.dart"
     show showVolumeAdjustment;
@@ -941,23 +943,20 @@ void main() {
       mobile: false,
       size: const Size(1540, 960),
     );
-    IconButton stop() => tester.widget(
-      find.ancestor(
-        of: find.byIcon(Icons.stop_rounded),
-        matching: find.byType(IconButton),
-      ),
-    );
+    final context = tester.element(find.byType(DesktopPlayerBar));
+    MenuAction stop() => currentTrackActions(context, app).last;
     final queue = List.of(app.playback.queue.items);
     expect(queue, isNotEmpty);
-    expect(stop().onPressed, isNull);
+    expect(stop().label, "Stop playback");
+    expect(stop().enabled, isFalse);
 
     app.playback.toggle();
     await tester.pump();
-    expect(stop().onPressed, isNotNull);
+    expect(stop().enabled, isTrue);
 
-    app.playback.stop();
+    stop().onSelected();
     await tester.pump();
-    expect(stop().onPressed, isNull);
+    expect(stop().enabled, isFalse);
     expect(app.playback.queue.items, queue);
     // The real engine has no decoder here; let its calls time out.
     await tester.pump(const Duration(seconds: 13));
@@ -2406,6 +2405,319 @@ void main() {
     await tester.tap(find.text("Appearance"));
     await tester.pumpAndSettle();
     await shoot(tester, "mobile_settings_appearance");
+  });
+
+  for (final platform in [TargetPlatform.linux, TargetPlatform.android]) {
+    testWidgets("song list headings line up with their columns on "
+        "${platform.name}", (tester) async {
+      // A button's own size differs between platforms.
+      debugDefaultTargetPlatformOverride = platform;
+      try {
+        final app = await pumpShell(
+          tester,
+          mobile: false,
+          size: const Size(1540, 960),
+        );
+        final tracks = app.services.manager.listTracks();
+        final named = tracks.firstWhere((track) => track.title == "Weightless");
+        app.services.store.saveTrackDetails(
+          named.id,
+          app.services.library.details(named.id)
+            ..album = "Ambient Transmissions",
+        );
+        final page = find.byType(LibraryTrackRow);
+        void linedUp() {
+          final row = find.widgetWithText(TrackListRow, "Weightless");
+          Rect inRow(String text) => tester.getRect(
+            find.descendant(of: row, matching: find.text(text)),
+          );
+          expect(
+            tester.getRect(find.text("TITLE")).left,
+            inRow("Weightless").left,
+          );
+          expect(
+            tester.getRect(find.byIcon(Icons.schedule_rounded)).right,
+            inRow("3:21").right,
+          );
+          expect(
+            tester.getRect(find.text("ALBUM")).left,
+            inRow("Ambient Transmissions").left,
+          );
+        }
+
+        app.navigate(2);
+        await settle(tester);
+        expect(page, findsNWidgets(3));
+        linedUp();
+        app.library.startSelecting();
+        await settle(tester);
+        linedUp();
+        app.library.stopSelecting();
+        app.playlists.openPlaylist(
+          app.services.manager.listPlaylists().single.id,
+        );
+        await settle(tester);
+        linedUp();
+        await shoot(tester, "desktop_playlist_album_${platform.name}");
+
+        tester.view.physicalSize = const Size(1040, 700);
+        await settle(tester);
+        expect(find.text("TITLE"), findsOneWidget);
+        expect(find.text("ALBUM"), findsNothing);
+        expect(find.text("Ambient Transmissions"), findsNothing);
+      } finally {
+        debugDefaultTargetPlatformOverride = null;
+      }
+    });
+  }
+
+  testWidgets("only what opens over the desktop page has a close button", (
+    tester,
+  ) async {
+    final app = await pumpShell(
+      tester,
+      mobile: false,
+      size: const Size(1540, 960),
+    );
+    for (final (panel, closable) in [
+      (AppPanel.downloads, false),
+      (AppPanel.statistics, false),
+      (AppPanel.settings, false),
+      (AppPanel.queue, true),
+      (AppPanel.lyrics, true),
+    ]) {
+      app.openPanel(panel);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(
+        find.byTooltip("Close (Esc)"),
+        closable ? findsOneWidget : findsNothing,
+        reason: panel.name,
+      );
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pump();
+      expect(app.activePanel.value, isNull, reason: panel.name);
+      await tester.pump(const Duration(milliseconds: 400));
+    }
+  });
+
+  testWidgets("a small desktop window still offers Stop", (tester) async {
+    await pumpShell(tester, mobile: false, size: const Size(800, 600));
+    await tester.pump();
+    await tester.tap(
+      find.descendant(
+        of: find.byType(DesktopPlayerBar),
+        matching: find.byTooltip("More actions"),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text("Stop playback"), findsOneWidget);
+  });
+
+  testWidgets("mobile pages lead with Back", (tester) async {
+    await pumpShell(tester, mobile: true, size: const Size(390, 844));
+    // Statistics keeps loading here, so nothing ever settles.
+    Future<void> pageChanged() async {
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pump();
+    }
+
+    for (final page in ["Downloads", "Statistics", "Settings"]) {
+      await tester.tap(find.byTooltip(page));
+      await pageChanged();
+      expect(
+        tester.getRect(find.byTooltip("Back")).right,
+        lessThanOrEqualTo(tester.getRect(find.text(page).first).left),
+        reason: page,
+      );
+      await tester.tap(find.byTooltip("Back"));
+      await pageChanged();
+    }
+  });
+
+  testWidgets("the mobile bar names the tab, and songs start near the top", (
+    tester,
+  ) async {
+    final app = await pumpShell(
+      tester,
+      mobile: true,
+      size: const Size(390, 844),
+    );
+    final bar = find.byType(AppBarTitle);
+    for (final (index, title) in [
+      (1, "Search"),
+      (2, "Library"),
+      (3, "Playlists"),
+    ]) {
+      app.navigate(index);
+      await tester.pumpAndSettle();
+      expect(find.descendant(of: bar, matching: find.text(title)), findsOne);
+      expect(find.text("Melody"), findsNothing);
+      if (index == 2) {
+        expect(tester.getRect(find.byType(TrackRow).first).top, lessThan(230));
+      }
+    }
+  });
+
+  testWidgets("an open mobile playlist closes from the bar and with the "
+      "system's back", (tester) async {
+    final app = await pumpShell(
+      tester,
+      mobile: true,
+      size: const Size(390, 844),
+    );
+    final id = app.services.manager.listPlaylists().single.id;
+    app.playlists.openPlaylist(id);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip("All playlists"));
+    await tester.pumpAndSettle();
+    expect(app.playlists.selectedPlaylistId, isNull);
+    expect(find.byTooltip("All playlists"), findsNothing);
+
+    app.playlists.openPlaylist(id);
+    await tester.pumpAndSettle();
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(app.playlists.selectedPlaylistId, isNull);
+    expect(app.selectedNavigation.value, 3);
+  });
+
+  testWidgets("large text fits the mobile tabs on a small phone", (
+    tester,
+  ) async {
+    tester.platformDispatcher.textScaleFactorTestValue = 1.5;
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    final app = await pumpShell(
+      tester,
+      mobile: true,
+      size: const Size(320, 568),
+    );
+    await shoot(tester, "mobile_large_text_home");
+    for (final index in [1, 2, 3]) {
+      app.navigate(index);
+      await shoot(tester, "mobile_large_text_$index");
+    }
+    app.playlists.openPlaylist(app.services.manager.listPlaylists().single.id);
+    await shoot(tester, "mobile_large_text_playlist");
+  });
+
+  testWidgets("the loading mark keeps the logo's shape as it plays", (
+    tester,
+  ) async {
+    await tester.pumpWidget(const MaterialApp(home: LoadingView()));
+    final bars = find.byKey(const ValueKey("loading bars"));
+    final heights = <double>{};
+    for (var frame = 0; frame < 60; frame++) {
+      await tester.pump(const Duration(milliseconds: 40));
+      final row = tester.renderObject<RenderFlex>(bars);
+      final [a, b, c, d, e] = [
+        for (final bar in row.getChildrenAsList()) bar.size.height,
+      ];
+      expect(c >= b && b >= a && c >= d && d >= e, isTrue, reason: "$frame");
+      heights.add(c);
+    }
+    // It still moves.
+    expect(heights.length, greaterThan(20));
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets("loading ripples follow the mark's outline and fade in", (
+    tester,
+  ) async {
+    await tester.pumpWidget(const MaterialApp(home: LoadingView()));
+    // The entrance's fade is not part of this.
+    await tester.pump(const Duration(milliseconds: 700));
+    BoxDecoration box(Element element) =>
+        (element.widget as DecoratedBox).decoration as BoxDecoration;
+    double radius(Element element) =>
+        (box(element).borderRadius! as BorderRadius).topLeft.x;
+    final parts = find.descendant(
+      of: find.byKey(const ValueKey("loading mark")),
+      matching: find.byType(DecoratedBox),
+    );
+    final last = <double>[];
+    for (var frame = 0; frame < 160; frame++) {
+      await tester.pump(const Duration(milliseconds: 16));
+      final elements = parts.evaluate().toList();
+      final tile = elements.firstWhere((e) => box(e).gradient != null);
+      expect(box(tile).boxShadow!.single.offset, Offset.zero);
+      final ripples = elements.where((e) => box(e).border != null).toList();
+      expect(ripples, hasLength(2));
+      for (final (index, ripple) in ripples.indexed) {
+        // The same gap at the corners as along the sides.
+        final gap = (ripple.size!.width - tile.size!.width) / 2;
+        expect(radius(ripple), closeTo(radius(tile) + gap, 0.01));
+        final alpha = (box(ripple).border! as Border).top.color.a;
+        if (last.length > index) {
+          expect((alpha - last[index]).abs(), lessThan(0.05), reason: "$frame");
+          last[index] = alpha;
+        } else {
+          last.add(alpha);
+        }
+      }
+    }
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  for (final size in const [Size(1540, 960), Size(390, 844)]) {
+    testWidgets("the loading backdrop is painted small and fills $size", (
+      tester,
+    ) async {
+      tester.view.physicalSize = size;
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      await tester.pumpWidget(const MaterialApp(home: LoadingView()));
+      await tester.pump(const Duration(milliseconds: 700));
+      final backdrop = find.byKey(const ValueKey("loading backdrop"));
+      final shown = tester.getRect(backdrop);
+      expect(shown.width, closeTo(size.width, 0.5));
+      expect(shown.height, closeTo(size.height, 0.5));
+      // Flutter 3.50 draws nothing of a radial gradient past 256.
+      final painted = tester.renderObject<RenderBox>(backdrop).size;
+      final box = tester.widget<DecoratedBox>(backdrop);
+      final gradient =
+          (box.decoration as BoxDecoration).gradient! as RadialGradient;
+      expect(gradient.radius * painted.shortestSide, lessThan(256));
+      final light = (gradient.center as Alignment).withinRect(shown);
+      final mark = tester.getCenter(find.byKey(const ValueKey("loading mark")));
+      expect((light - mark).distance, lessThan(12));
+      await tester.pumpWidget(const SizedBox());
+    });
+  }
+
+  testWidgets("a new loading stage replaces the last at once", (tester) async {
+    final stage = ValueNotifier("Gathering artwork");
+    addTearDown(stage.dispose);
+    await tester.pumpWidget(MaterialApp(home: LoadingView(stage: stage)));
+    stage.value = "Resuming downloads";
+    await tester.pump();
+    expect(find.text("Resuming downloads"), findsOneWidget);
+    expect(find.text("Gathering artwork"), findsNothing);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets("loading quotes take turns instead of overlapping", (
+    tester,
+  ) async {
+    await tester.pumpWidget(const MaterialApp(home: LoadingView()));
+    var switched = false;
+    for (var frame = 0; frame < 300; frame++) {
+      await tester.pump(const Duration(milliseconds: 25));
+      final quotes = find.textContaining("“").evaluate();
+      if (quotes.length > 1) switched = true;
+      final visible = quotes.where(
+        (quote) =>
+            quote
+                .findAncestorWidgetOfExactType<FadeTransition>()!
+                .opacity
+                .value >
+            0.01,
+      );
+      expect(visible.length, lessThanOrEqualTo(1), reason: "frame $frame");
+    }
+    expect(switched, isTrue);
+    await tester.pumpWidget(const SizedBox());
   });
 
   testWidgets("startup screens render on both layouts", (tester) async {

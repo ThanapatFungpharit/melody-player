@@ -19,6 +19,7 @@ class StatisticsPanel extends StatelessWidget {
         app,
         "Statistics",
         "What you've been listening to, from this device.",
+        closable: false,
       ),
       Expanded(child: StatisticsView(app)),
     ],

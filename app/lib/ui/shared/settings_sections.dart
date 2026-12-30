@@ -67,10 +67,7 @@ class SectionHeader extends StatelessWidget {
                   fontWeight: FontWeight.bold,
                 ),
               ),
-              Text(
-                section.subtitle,
-                style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant),
-              ),
+              Text(section.subtitle, style: context.text.bodySmall),
             ],
           ),
         ),
@@ -172,13 +169,8 @@ Widget _actionRow(Widget title, Widget description, Widget action) {
 }
 
 /// Small secondary text explaining a setting.
-Widget _note(BuildContext context, String text) => Text(
-  text,
-  style: TextStyle(
-    fontSize: 12,
-    color: Theme.of(context).colorScheme.onSurfaceVariant,
-  ),
-);
+Widget _note(BuildContext context, String text) =>
+    Text(text, style: context.text.bodySmall);
 
 /// Buttons laid out in a row that wraps on narrow screens.
 Widget _buttonRow(List<Widget> buttons) =>
@@ -1133,7 +1125,7 @@ Widget _resetEverythingCard(BuildContext context, MelodyApp app) {
         "Clear the library and playlists, delete every downloaded and imported "
         "audio file in the library, empty the queue, and reset all settings. "
         "Download and search history are kept.",
-        style: TextStyle(fontSize: 12, color: scheme.onErrorContainer),
+        style: context.text.bodySmall!.copyWith(color: scheme.onErrorContainer),
       ),
       FilledButton.icon(
         style: FilledButton.styleFrom(

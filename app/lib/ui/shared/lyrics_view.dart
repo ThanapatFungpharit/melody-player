@@ -8,6 +8,7 @@ import "../app_state.dart";
 import "../../application/lyrics.dart";
 import "../../core/errors.dart";
 import "playback_widgets.dart";
+import "theme.dart";
 import "widgets.dart";
 
 /// Lyrics for the current track. Saved lyrics show without a connection;
@@ -178,7 +179,6 @@ class _LyricsViewState extends State<LyricsView> {
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
     final lyrics = _lyrics;
     final Widget body;
     if (_loading) {
@@ -246,10 +246,7 @@ class _LyricsViewState extends State<LyricsView> {
         Row(
           children: [
             Expanded(
-              child: Text(
-                lyrics?.source ?? "",
-                style: TextStyle(fontSize: 11, color: scheme.onSurfaceVariant),
-              ),
+              child: Text(lyrics?.source ?? "", style: context.text.bodySmall),
             ),
             IconButton(
               onPressed: _loading || _track == null
@@ -265,7 +262,6 @@ class _LyricsViewState extends State<LyricsView> {
   }
 
   Widget _line(BuildContext context, Lyrics lyrics, int index, LyricLine line) {
-    final scheme = Theme.of(context).colorScheme;
     final synced = lyrics.synced;
     final active = synced && index == _active;
     // A blank timed line marks an instrumental break.
@@ -278,8 +274,10 @@ class _LyricsViewState extends State<LyricsView> {
         letterSpacing: synced ? -0.3 : 0,
         fontWeight: synced ? FontWeight.w800 : FontWeight.w500,
         color: !synced || active
-            ? scheme.onSurface
-            : scheme.onSurface.withValues(alpha: index < _active ? 0.3 : 0.45),
+            ? context.colors.onSurface
+            : context.colors.onSurface.withValues(
+                alpha: index < _active ? 0.3 : 0.45,
+              ),
       ),
     );
     if (!synced) {

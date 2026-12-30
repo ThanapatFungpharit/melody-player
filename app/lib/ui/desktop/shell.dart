@@ -351,18 +351,16 @@ class _Workspace extends StatelessWidget {
             (panel == AppPanel.queue || panel == AppPanel.lyrics) &&
             width >= 1400;
         final showContent = panel == null || docked;
-        Widget surface(
-          Widget child, {
-          EdgeInsets padding = const EdgeInsets.fromLTRB(36, 32, 36, 24),
-        }) => Container(
-          padding: padding,
-          clipBehavior: Clip.antiAlias,
-          decoration: BoxDecoration(
-            color: scheme.surface,
-            borderRadius: BorderRadius.circular(Radii.panel),
-          ),
-          child: child,
-        );
+        Widget surface(Widget child, {EdgeInsets padding = workspacePadding}) =>
+            Container(
+              padding: padding,
+              clipBehavior: Clip.antiAlias,
+              decoration: BoxDecoration(
+                color: scheme.surface,
+                borderRadius: BorderRadius.circular(Radii.panel),
+              ),
+              child: child,
+            );
         // Content keeps its key while a docked panel comes and goes, so
         // the page is not rebuilt; a full-size panel fades over it.
         return PageSwitcher(
@@ -639,9 +637,7 @@ class _SidebarPlaylists extends StatelessWidget {
                           ),
                           Text(
                             plural(count, "track"),
-                            style: context.text.bodySmall!.copyWith(
-                              fontSize: 11.5,
-                            ),
+                            style: context.text.bodySmall,
                           ),
                         ],
                       ),
@@ -757,7 +753,8 @@ class _SidebarButton extends StatelessWidget {
   }
 }
 
-/// Title row for utility panels, with a close button.
+/// Title row for utility panels. Those that open over or beside the page have
+/// a close button; the sidebar's own pages don't.
 class ContextHeader extends StatelessWidget {
   const ContextHeader(
     this.app,
@@ -766,6 +763,7 @@ class ContextHeader extends StatelessWidget {
     super.key,
     this.actions = const [],
     this.compact = false,
+    this.closable = true,
   });
 
   final MelodyApp app;
@@ -775,6 +773,7 @@ class ContextHeader extends StatelessWidget {
 
   /// Docked panels use a smaller title.
   final bool compact;
+  final bool closable;
 
   @override
   Widget build(BuildContext context) => Row(
@@ -799,11 +798,12 @@ class ContextHeader extends StatelessWidget {
             : Heading(title, subtitle),
       ),
       ...actions,
-      IconButton(
-        onPressed: app.closePanel,
-        tooltip: "Close (Esc)",
-        icon: const Icon(Icons.close_rounded),
-      ),
+      if (closable)
+        IconButton(
+          onPressed: app.closePanel,
+          tooltip: "Close (Esc)",
+          icon: const Icon(Icons.close_rounded),
+        ),
     ],
   );
 }

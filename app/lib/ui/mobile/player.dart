@@ -321,7 +321,8 @@ class NowPlaying extends StatelessWidget {
                                     ),
                                   ),
                                 ),
-                                if (info.canFavorite)
+                                if (info.canFavorite ||
+                                    playback.mediaSessionActive)
                                   Transform.translate(
                                     offset: const Offset(12, 0),
                                     child: MoreButton(
@@ -508,14 +509,7 @@ class NowPlaying extends StatelessWidget {
                                         : null,
                                   ),
                                 ),
-                                TouchIconButton(
-                                  Icons.stop_rounded,
-                                  "Stop playback and clear notification",
-                                  playback.mediaSessionActive
-                                      ? playback.stop
-                                      : null,
-                                ),
-                                // Five controls leave no room for the
+                                // Four controls leave no room for the
                                 // label on the narrowest phones.
                                 if (constraints.maxWidth < 360)
                                   TouchIconButton(

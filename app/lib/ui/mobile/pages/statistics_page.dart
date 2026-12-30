@@ -19,13 +19,7 @@ class MobileStatistics extends StatelessWidget {
         "Statistics",
         subtitle: "What you've been listening to.",
         large: true,
-        actions: [
-          TouchIconButton(
-            Icons.arrow_back_rounded,
-            "Back",
-            () => Navigator.of(context).maybePop(),
-          ),
-        ],
+        onBack: () => Navigator.of(context).maybePop(),
       ),
     ),
   );

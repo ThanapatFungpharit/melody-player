@@ -28,38 +28,35 @@ class MobilePlaylists extends StatelessWidget {
       app.playlists.selectedPlaylistId = null;
       final playlists = app.playlists.all();
       return scrollPage([
-        MobileHeading(
-          "Playlists",
-          subtitle: "Collections made by you",
-          large: true,
-          actions: [
-            MoreButton(
-              "Playlist actions",
-              () => [
-                MenuAction(
-                  "New smart playlist",
-                  Icons.auto_awesome_rounded,
-                  () => showSmartPlaylistDialog(context, app),
-                ),
-                MenuAction(
+        PageControls(plural(playlists.length, "playlist"), [
+          MoreButton(
+            "Playlist actions",
+            () => [
+              MenuAction(
+                "New smart playlist",
+                Icons.auto_awesome_rounded,
+                () => showSmartPlaylistDialog(context, app),
+              ),
+              MenuAction(
+                "Import playlist",
+                Icons.playlist_add_rounded,
+                () => showActionSheet(
+                  context,
                   "Import playlist",
-                  Icons.playlist_add_rounded,
-                  () => showActionSheet(
-                    context,
-                    "Import playlist",
-                    importPlaylistActions(context, app),
-                  ),
+                  importPlaylistActions(context, app),
                 ),
-              ],
+              ),
+            ],
+          ),
+          Tooltip(
+            message: "New playlist",
+            child: FilledButton.icon(
+              onPressed: () => showCreatePlaylistDialog(context, app),
+              icon: const Icon(Icons.add_rounded, size: 20),
+              label: const Text("New"),
             ),
-          ],
-        ),
-        FilledButton.icon(
-          style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(48)),
-          onPressed: () => showCreatePlaylistDialog(context, app),
-          icon: const Icon(Icons.add_rounded),
-          label: const Text("New playlist"),
-        ),
+          ),
+        ]),
         for (final playlist in playlists)
           TrackRow(
             app: app,
@@ -123,17 +120,27 @@ class _PlaylistDetail extends StatelessWidget {
           ),
         ),
         header: [
+          const SizedBox(height: 2),
+          Center(
+            child: Artwork(
+              app,
+              playlistArtwork(app, playlist),
+              size: 200,
+              playlist: true,
+              seed: playlist.name,
+            ),
+          ),
+          const SizedBox(height: 4),
           Row(
             children: [
-              Transform.translate(
-                offset: const Offset(-8, 0),
-                child: TouchIconButton(
-                  Icons.arrow_back_rounded,
-                  "All playlists",
-                  app.playlists.closePlaylist,
+              Expanded(
+                child: Text(
+                  playlist.name,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: context.text.headlineMedium!.copyWith(fontSize: 28),
                 ),
               ),
-              const Spacer(),
               MoreButton(
                 playlist.name,
                 () => [
@@ -164,22 +171,6 @@ class _PlaylistDetail extends StatelessWidget {
                 ],
               ),
             ],
-          ),
-          Center(
-            child: Artwork(
-              app,
-              playlistArtwork(app, playlist),
-              size: 200,
-              playlist: true,
-              seed: playlist.name,
-            ),
-          ),
-          const SizedBox(height: 4),
-          Text(
-            playlist.name,
-            maxLines: 2,
-            overflow: TextOverflow.ellipsis,
-            style: context.text.headlineMedium!.copyWith(fontSize: 28),
           ),
           Text(
             smart

@@ -39,27 +39,20 @@ class MobileDownloads extends StatelessWidget {
           "Downloads",
           subtitle: "${active.length} active · ${issues.length} need attention",
           large: true,
+          onBack: () => Navigator.of(context).maybePop(),
           actions: [
-            TouchIconButton(
-              Icons.arrow_back_rounded,
-              "Back",
-              () => Navigator.of(context).maybePop(),
+            MoreButton(
+              "Download actions",
+              () => [
+                MenuAction(
+                  "Clear download history",
+                  Icons.cleaning_services_rounded,
+                  app.services.downloads.clearFinished,
+                  enabled: issues.isNotEmpty || completed.isNotEmpty,
+                ),
+              ],
             ),
           ],
-        ),
-        Align(
-          alignment: Alignment.centerLeft,
-          child: MoreButton(
-            "Download actions",
-            () => [
-              MenuAction(
-                "Clear download history",
-                Icons.cleaning_services_rounded,
-                app.services.downloads.clearFinished,
-                enabled: issues.isNotEmpty || completed.isNotEmpty,
-              ),
-            ],
-          ),
         ),
         for (final (label, items) in [
           ("Needs attention", issues),

@@ -83,9 +83,9 @@ class DesktopPlayerBar extends StatelessWidget {
                                 : null,
                           ),
                         ),
-                        if (info.canFavorite)
-                          ActionMenu(() => currentTrackActions(context, app)),
                       ],
+                      if (info.canFavorite || playback.mediaSessionActive)
+                        ActionMenu(() => currentTrackActions(context, app)),
                     ],
                   ),
                 ),
@@ -221,21 +221,15 @@ class DesktopPlayerBar extends StatelessWidget {
                           ),
                         ),
                         _SleepTimerButton(app),
-                        IconButton(
-                          onPressed: playback.mediaSessionActive
-                              ? playback.stop
-                              : null,
-                          tooltip: "Stop playback and clear notification",
-                          iconSize: 20,
-                          icon: const Icon(Icons.stop_rounded),
-                        ),
                         _VolumeControls(
                           app,
                           sliderWidth: width >= 1280
                               ? 132
                               : width >= 1180
                               ? 96
-                              : 88,
+                              : width >= 900
+                              ? 88
+                              : 56,
                         ),
                       ],
                     ),
@@ -340,14 +334,17 @@ class _VolumeControls extends StatelessWidget {
             width: sliderWidth,
             child: Tooltip(
               message: "Volume ${playback.volume}%",
-              child: Slider(
-                value: playback.volume.toDouble(),
-                max: 100,
-                divisions: 100,
-                label: "${playback.volume}%",
-                onChanged: (value) =>
-                    playback.setVolume(value.round(), persist: false),
-                onChangeEnd: (value) => playback.setVolume(value.round()),
+              child: SliderTheme(
+                data: accentSlider(context),
+                child: Slider(
+                  value: playback.volume.toDouble(),
+                  max: 100,
+                  divisions: 100,
+                  label: "${playback.volume}%",
+                  onChanged: (value) =>
+                      playback.setVolume(value.round(), persist: false),
+                  onChangeEnd: (value) => playback.setVolume(value.round()),
+                ),
               ),
             ),
           ),
