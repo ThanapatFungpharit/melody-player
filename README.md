@@ -35,6 +35,7 @@ interfaces for the same shared capabilities.
 - Android lock-screen and notification-panel controls, plus Windows and macOS system-media controls and Linux MPRIS, with synchronized artwork, title, artist, playback state, seeking, and previous/next actions; Pause keeps the session available and explicit Stop removes it, keeping the queue
 - Desktop seek, precise volume, media keys, and keyboard shortcuts for playback, volume, seeking, and navigation (Ctrl+/ lists them); mobile touch controls with mute/restore while the device provides media volume buttons
 - Separate desktop (navigation rail, docked queue, hover states, menus, drag-to-reorder) and mobile (bottom navigation, full-screen panels, touch targets, bottom-sheet menus) presentations
+- A desktop window you can arrange: drag the edge of the lyrics or queue panel to resize it (double-click to reset), expand either over the page, show only the lyrics and player bar (F11), change the lyrics text size, and collapse the sidebar to icons. Melody remembers the arrangement, except full-window lyrics, and **Reset layout** in Settings → Appearance undoes it
 - Recent tracks, playback/search history, session queue state, light/dark/system themes, accent palettes, and YouTube Music/download settings, all applied and saved as soon as they change, except a new music folder, which asks first
 
 ## Layout

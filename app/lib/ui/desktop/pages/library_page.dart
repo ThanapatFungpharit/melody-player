@@ -98,17 +98,21 @@ class _LibraryPageState extends State<LibraryPage> {
                     tooltip: "Select tracks",
                     icon: const Icon(Icons.checklist_rounded),
                   ),
-                  const Spacer(),
-                  SizedBox(
-                    width: 260,
-                    child: TextField(
-                      controller: _query,
-                      onChanged: library.setQuery,
-                      decoration: const InputDecoration(
-                        hintText: "Find in your library",
-                        prefixIcon: Icon(Icons.search_rounded, size: 20),
-                        isDense: true,
-                        contentPadding: EdgeInsets.symmetric(vertical: 12),
+                  Expanded(
+                    child: Align(
+                      alignment: Alignment.centerRight,
+                      child: ConstrainedBox(
+                        constraints: const BoxConstraints(maxWidth: 260),
+                        child: TextField(
+                          controller: _query,
+                          onChanged: library.setQuery,
+                          decoration: const InputDecoration(
+                            hintText: "Find in your library",
+                            prefixIcon: Icon(Icons.search_rounded, size: 20),
+                            isDense: true,
+                            contentPadding: EdgeInsets.symmetric(vertical: 12),
+                          ),
+                        ),
                       ),
                     ),
                   ),

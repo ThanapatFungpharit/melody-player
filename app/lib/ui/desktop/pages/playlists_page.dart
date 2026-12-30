@@ -35,44 +35,60 @@ class PlaylistsPage extends StatelessWidget {
       return Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.end,
-            spacing: 8,
-            children: [
-              const Expanded(
-                child: Heading(
-                  "Playlists",
-                  "A collection for every mood and moment.",
+          LayoutBuilder(
+            builder: (context, constraints) {
+              const heading = Heading(
+                "Playlists",
+                "A collection for every mood and moment.",
+              );
+              final actions = [
+                MenuAnchor(
+                  alignmentOffset: const Offset(0, 4),
+                  menuChildren: [
+                    for (final action in importPlaylistActions(context, app))
+                      MenuItemButton(
+                        leadingIcon: Icon(action.icon, size: 19),
+                        onPressed: () =>
+                            unawaited(Future.sync(action.onSelected)),
+                        child: Text(action.label),
+                      ),
+                  ],
+                  builder: (context, menu, _) => OutlinedButton.icon(
+                    onPressed: () => menu.isOpen ? menu.close() : menu.open(),
+                    icon: const Icon(Icons.playlist_add_rounded, size: 20),
+                    label: const Text("Import playlist"),
+                  ),
                 ),
-              ),
-              MenuAnchor(
-                alignmentOffset: const Offset(0, 4),
-                menuChildren: [
-                  for (final action in importPlaylistActions(context, app))
-                    MenuItemButton(
-                      leadingIcon: Icon(action.icon, size: 19),
-                      onPressed: () =>
-                          unawaited(Future.sync(action.onSelected)),
-                      child: Text(action.label),
-                    ),
-                ],
-                builder: (context, menu, _) => OutlinedButton.icon(
-                  onPressed: () => menu.isOpen ? menu.close() : menu.open(),
-                  icon: const Icon(Icons.playlist_add_rounded, size: 20),
-                  label: const Text("Import playlist"),
+                OutlinedButton.icon(
+                  onPressed: () => showSmartPlaylistDialog(context, app),
+                  icon: const Icon(Icons.auto_awesome_rounded, size: 20),
+                  label: const Text("Smart playlist"),
                 ),
-              ),
-              OutlinedButton.icon(
-                onPressed: () => showSmartPlaylistDialog(context, app),
-                icon: const Icon(Icons.auto_awesome_rounded, size: 20),
-                label: const Text("Smart playlist"),
-              ),
-              PrimaryButton(
-                "New playlist",
-                Icons.add_rounded,
-                () => showCreatePlaylistDialog(context, app),
-              ),
-            ],
+                PrimaryButton(
+                  "New playlist",
+                  Icons.add_rounded,
+                  () => showCreatePlaylistDialog(context, app),
+                ),
+              ];
+              // Beside a wide panel, the buttons would squeeze the heading.
+              return constraints.maxWidth < 640
+                  ? Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      spacing: 14,
+                      children: [
+                        heading,
+                        Wrap(spacing: 8, runSpacing: 8, children: actions),
+                      ],
+                    )
+                  : Row(
+                      crossAxisAlignment: CrossAxisAlignment.end,
+                      spacing: 8,
+                      children: [
+                        const Expanded(child: heading),
+                        ...actions,
+                      ],
+                    );
+            },
           ),
           const SizedBox(height: 24),
           // Favorites is always listed, so the grid is never empty.

@@ -8,9 +8,10 @@ import "../controls.dart";
 import "../shell.dart";
 
 class QueuePanel extends StatefulWidget {
-  const QueuePanel(this.app, {super.key});
+  const QueuePanel(this.app, {super.key, required this.view});
 
   final MelodyApp app;
+  final PanelView view;
 
   @override
   State<QueuePanel> createState() => _QueuePanelState();
@@ -69,6 +70,15 @@ class _QueuePanelState extends State<QueuePanel> {
                 "Queue",
                 "${queue.items.length} tracks · ${mode.label}",
                 compact: compact,
+                actions: [
+                  if (widget.view != PanelView.only)
+                    PanelExpandButton(
+                      view: widget.view,
+                      onChanged: (placement) => app.arrangeDesktop(
+                        (layout) => layout.copyWith(queue: placement),
+                      ),
+                    ),
+                ],
               ),
               if (queue.items.isNotEmpty)
                 Wrap(

@@ -30,7 +30,10 @@ import "package:melody/core/media.dart";
 import "package:melody/core/library/models.dart";
 import "package:melody/platform/paths.dart";
 import "package:melody/ui/desktop/controls.dart";
+import "package:melody/ui/desktop/pages/home_page.dart";
 import "package:melody/ui/desktop/pages/library_page.dart";
+import "package:melody/ui/desktop/pages/lyrics_page.dart";
+import "package:melody/ui/desktop/pages/queue_page.dart";
 import "package:melody/ui/desktop/player_bar.dart";
 import "package:melody/ui/desktop/shell.dart";
 import "package:melody/ui/mobile/controls.dart" show TrackRow;
@@ -2014,6 +2017,287 @@ void main() {
     expect(find.text("Volume up"), findsOneWidget);
     await tester.tap(find.text("Close"));
     await tester.pumpAndSettle();
+  });
+
+  group("the desktop layout", () {
+    Finder panel(AppPanel panel) =>
+        find.byType(panel == AppPanel.lyrics ? LyricsPanel : QueuePanel);
+    final edge = find.byKey(const ValueKey("panel edge"));
+
+    /// Saved lyrics are read from disk, which needs real async time.
+    Future<void> lyricsShown(WidgetTester tester) async {
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      for (var attempt = 0; attempt < 50; attempt++) {
+        if (find.text("Line 0").evaluate().isNotEmpty) break;
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 20)),
+        );
+        await tester.pump();
+      }
+      await tester.pumpAndSettle();
+    }
+
+    Future<MelodyApp> pumpLyrics(WidgetTester tester, Size size) async {
+      final app = await pumpShell(
+        tester,
+        mobile: false,
+        size: size,
+        theme: "dark",
+        transport: FakeWorkerTransport()
+          ..ytMusicResults["get_lyrics"] = {
+            "lyrics": [
+              for (var line = 0; line < 60; line++)
+                {
+                  "text": line == 33
+                      ? "A much longer line that has to wrap beside the page"
+                      : "Line $line",
+                  "start_time": line * 2000,
+                  "end_time": line * 2000 + 2000,
+                },
+            ],
+            "source": "Source: Test",
+          },
+      );
+      app.openPanel(AppPanel.lyrics);
+      await lyricsShown(tester);
+      return app;
+    }
+
+    DesktopLayout saved(MelodyApp app) =>
+        app.services.store.settings.desktopLayout;
+
+    testWidgets("resizes a panel by its edge, within the window", (
+      tester,
+    ) async {
+      final app = await pumpLyrics(tester, const Size(1540, 960));
+      await shoot(tester, "desktop_lyrics_side");
+      final before = tester.getSize(panel(AppPanel.lyrics)).width;
+
+      await tester.drag(edge, const Offset(-150, 0));
+      await tester.pumpAndSettle();
+      expect(tester.getSize(panel(AppPanel.lyrics)).width, before + 150);
+      expect(saved(app).panelWidth, DesktopLayout.defaultPanelWidth + 150);
+      // The queue opens at the same width.
+      app.openPanel(AppPanel.queue);
+      await tester.pumpAndSettle();
+      expect(tester.getSize(panel(AppPanel.queue)).width, before + 150);
+
+      // The page keeps a usable width, and so does the panel.
+      await tester.drag(edge, const Offset(-2000, 0));
+      await tester.pumpAndSettle();
+      expect(find.byType(HomePage), findsOneWidget);
+      expect(
+        tester.getSize(find.byType(HomePage)).width,
+        greaterThanOrEqualTo(400),
+      );
+      await tester.drag(edge, const Offset(2000, 0));
+      await tester.pumpAndSettle();
+      expect(saved(app).panelWidth, DesktopLayout.minPanelWidth);
+
+      await tester.tap(edge);
+      await tester.pump(const Duration(milliseconds: 80));
+      await tester.tap(edge);
+      await tester.pumpAndSettle();
+      expect(saved(app).panelWidth, DesktopLayout.defaultPanelWidth);
+    });
+
+    testWidgets("expands lyrics and leaves the queue beside the page", (
+      tester,
+    ) async {
+      final app = await pumpLyrics(tester, const Size(1540, 960));
+      double lineSize() =>
+          tester.widget<Text>(find.text("Line 32")).style!.fontSize!;
+      final small = lineSize();
+      await tester.tap(find.byTooltip("Expand"));
+      await lyricsShown(tester);
+      await shoot(tester, "desktop_lyrics_expanded");
+      expect(find.byType(HomePage), findsNothing);
+      expect(lineSize(), greaterThan(small));
+      expect(saved(app).lyrics, PanelPlacement.expanded);
+      // The line being sung is in view, centered.
+      final line = tester.getCenter(find.text("Line 32"));
+      final area = tester.getRect(panel(AppPanel.lyrics));
+      expect(line.dx, closeTo(area.center.dx, 1));
+      expect(area.contains(line), isTrue);
+
+      app.openPanel(AppPanel.queue);
+      await tester.pumpAndSettle();
+      expect(find.byType(HomePage), findsOneWidget);
+      app.openPanel(AppPanel.lyrics);
+      await lyricsShown(tester);
+      expect(find.byType(HomePage), findsNothing);
+
+      await tester.tap(find.byTooltip("Show beside the page"));
+      await lyricsShown(tester);
+      expect(find.byType(HomePage), findsOneWidget);
+    });
+
+    testWidgets("puts a panel beside the page only where both fit", (
+      tester,
+    ) async {
+      final app = await pumpShell(
+        tester,
+        mobile: false,
+        size: const Size(1040, 700),
+      );
+      app.openPanel(AppPanel.queue);
+      await tester.pumpAndSettle();
+      expect(find.byType(HomePage), findsNothing);
+      await tester.tap(find.byTooltip("Show beside the page"));
+      await tester.pumpAndSettle();
+      // Every page still fits in the least it is left with.
+      await tester.drag(edge, const Offset(-900, 0));
+      await tester.pumpAndSettle();
+      for (var page = 0; page < 4; page++) {
+        app.navigate(page);
+        await shoot(tester, "desktop_narrow_docked_$page");
+        expect(tester.takeException(), isNull, reason: "page $page");
+      }
+      app.playlists.openPlaylist(app.services.manager.listPlaylists().last.id);
+      await shoot(tester, "desktop_narrow_docked_playlist");
+      expect(tester.takeException(), isNull);
+      app.navigate(2);
+      app.library.startSelecting();
+      await shoot(tester, "desktop_narrow_docked_selecting");
+      expect(tester.takeException(), isNull);
+      app.library.stopSelecting();
+
+      // Narrowing the window puts the panel over the page once they don't.
+      for (final size in const [Size(980, 700), Size(800, 600)]) {
+        tester.view.physicalSize = size;
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull, reason: "$size");
+      }
+      expect(edge, findsNothing);
+      expect(find.byTooltip("Show beside the page"), findsNothing);
+      expect(find.byTooltip("Expand"), findsNothing);
+      expect(saved(app).queue, PanelPlacement.side);
+    });
+
+    testWidgets("shows only lyrics and the player bar in full window", (
+      tester,
+    ) async {
+      final app = await pumpLyrics(tester, const Size(1540, 960));
+      final sidebar = find.byTooltip("Settings (Ctrl+,)");
+      expect(sidebar, findsOneWidget);
+      await tester.sendKeyEvent(LogicalKeyboardKey.f11);
+      await lyricsShown(tester);
+      await shoot(tester, "desktop_lyrics_full");
+      expect(sidebar, findsNothing);
+      expect(find.byType(HomePage), findsNothing);
+      expect(find.byType(DesktopPlayerBar), findsOneWidget);
+
+      // Esc goes back a step at a time.
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await lyricsShown(tester);
+      expect(sidebar, findsOneWidget);
+      expect(find.byType(HomePage), findsOneWidget);
+      expect(panel(AppPanel.lyrics), findsOneWidget);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      expect(panel(AppPanel.lyrics), findsNothing);
+
+      // Going anywhere else brings the rest of the window back.
+      for (final leave in [
+        () => app.navigate(2),
+        () => app.openPanel(AppPanel.settings),
+        app.closePanel,
+      ]) {
+        app.toggleFullWindowLyrics();
+        await lyricsShown(tester);
+        expect(sidebar, findsNothing);
+        leave();
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 400));
+        expect(sidebar, findsOneWidget);
+      }
+    });
+
+    testWidgets("steps the lyrics text size up to its limits", (tester) async {
+      final app = await pumpLyrics(tester, const Size(1540, 960));
+      for (final (tooltip, limit) in [
+        ("Larger text", DesktopLayout.lyricsTextScales.last),
+        ("Smaller text", DesktopLayout.lyricsTextScales.first),
+      ]) {
+        IconButton button() => tester.widget(
+          find.ancestor(
+            of: find.byTooltip(tooltip),
+            matching: find.byType(IconButton),
+          ),
+        );
+        while (button().onPressed != null) {
+          await tester.tap(find.byTooltip(tooltip));
+          await tester.pumpAndSettle();
+          expect(tester.takeException(), isNull);
+          // The line being sung stays in view as lines wrap anew.
+          expect(
+            tester
+                .getRect(panel(AppPanel.lyrics))
+                .contains(tester.getCenter(find.text("Line 32"))),
+            isTrue,
+          );
+        }
+        expect(saved(app).lyricsTextScale, limit);
+        await shoot(tester, "desktop_lyrics_text_$limit");
+      }
+    });
+
+    testWidgets("collapses the sidebar and resets from Settings", (
+      tester,
+    ) async {
+      final app = await pumpShell(
+        tester,
+        mobile: false,
+        size: const Size(1540, 960),
+        theme: "dark",
+      );
+      await tester.tap(find.byTooltip("Collapse the sidebar"));
+      await tester.pumpAndSettle();
+      await shoot(tester, "desktop_sidebar_collapsed");
+      expect(find.text("YOUR PLAYLISTS"), findsNothing);
+      expect(saved(app).sidebarCollapsed, isTrue);
+      await tester.tap(find.byTooltip("Expand the sidebar"));
+      await tester.pumpAndSettle();
+      expect(find.text("YOUR PLAYLISTS"), findsOneWidget);
+
+      app.arrangeDesktop(
+        (layout) => layout.copyWith(panelWidth: 600, sidebarCollapsed: true),
+      );
+      app.openPanel(AppPanel.settings);
+      await tester.pumpAndSettle();
+      await shoot(tester, "desktop_settings_layout");
+      await tester.ensureVisible(find.text("Reset layout"));
+      await tester.tap(find.text("Reset layout"));
+      await tester.pumpAndSettle();
+      expect(saved(app), const DesktopLayout());
+      expect(find.text("YOUR PLAYLISTS"), findsOneWidget);
+    });
+
+    test("is read back as saved, and damaged values fall back", () {
+      const layout = DesktopLayout(
+        panelWidth: 612,
+        lyrics: PanelPlacement.expanded,
+        queue: PanelPlacement.side,
+        lyricsTextScale: 140,
+        sidebarCollapsed: true,
+      );
+      expect(DesktopLayout.fromJson(layout.toJson()), layout);
+      expect(DesktopLayout.fromJson(null), const DesktopLayout());
+      expect(
+        DesktopLayout.fromJson({
+          "panel_width": 5,
+          "lyrics": "sideways",
+          "queue": 3,
+          "lyrics_text_scale": 133,
+          "sidebar_collapsed": "yes",
+        }),
+        const DesktopLayout(panelWidth: DesktopLayout.minPanelWidth),
+      );
+      final settings = AppSettings(downloadDirectory: "/m");
+      expect(settings.sameAs(settings.copy()), isTrue);
+      expect(settings.sameAs(settings.copy()..desktopLayout = layout), isFalse);
+    });
   });
 
   testWidgets("desktop sleep timer starts and turns off from its menu", (

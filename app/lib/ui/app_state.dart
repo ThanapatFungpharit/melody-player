@@ -256,7 +256,13 @@ class MelodyApp {
   set settings(AppSettings value) {
     _settings = value;
     AppIcon.apply(value.accentColor);
+    desktopLayout.value = value.desktopLayout;
   }
+
+  /// How the desktop window is arranged; saved with the settings.
+  final ValueNotifier<DesktopLayout> desktopLayout = ValueNotifier(
+    const DesktopLayout(),
+  );
 
   late AppSettings _settings;
   late final PlaybackPersistence persistence;
@@ -301,6 +307,10 @@ class MelodyApp {
   final ValueNotifier<int> libraryRevision = ValueNotifier(0);
   final ValueNotifier<int> selectedNavigation = ValueNotifier(0);
   final ValueNotifier<AppPanel?> activePanel = ValueNotifier(null);
+
+  /// Whether the desktop window shows only the lyrics and the player bar. Not
+  /// saved, so Melody never opens with everything else hidden.
+  final ValueNotifier<bool> fullWindowLyrics = ValueNotifier(false);
 
   /// Theme mode and accent currently previewed.
   late final ValueNotifier<(String, String)> appearance = ValueNotifier((
@@ -372,6 +382,7 @@ class MelodyApp {
   // -- navigation ----------------------------------------------------------
 
   void navigate(int index) {
+    fullWindowLyrics.value = false;
     selectedNavigation.value = index.clamp(0, 3);
     // The queue and lyrics follow playback, so they stay open.
     if (!isMobile &&
@@ -381,9 +392,35 @@ class MelodyApp {
     }
   }
 
-  void openPanel(AppPanel panel) => activePanel.value = panel;
+  void openPanel(AppPanel panel) {
+    if (panel != AppPanel.lyrics) fullWindowLyrics.value = false;
+    activePanel.value = panel;
+  }
 
-  void closePanel() => activePanel.value = null;
+  void closePanel() {
+    fullWindowLyrics.value = false;
+    activePanel.value = null;
+  }
+
+  void toggleFullWindowLyrics() {
+    final show = !fullWindowLyrics.value;
+    if (show) activePanel.value = AppPanel.lyrics;
+    fullWindowLyrics.value = show;
+  }
+
+  /// Leaves full-window lyrics, or closes the open panel.
+  void back() {
+    if (fullWindowLyrics.value) {
+      fullWindowLyrics.value = false;
+    } else {
+      closePanel();
+    }
+  }
+
+  void arrangeDesktop(DesktopLayout Function(DesktopLayout layout) change) =>
+      settingsControls.update(
+        (next) => next.desktopLayout = change(next.desktopLayout),
+      );
 
   // -- playback and system media ------------------------------------------
 

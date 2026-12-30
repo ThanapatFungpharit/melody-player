@@ -1,4 +1,7 @@
+import "dart:convert";
 import "dart:math";
+
+import "package:flutter/foundation.dart";
 
 import "../core/downloader/downloader.dart";
 import "../core/media.dart";
@@ -143,6 +146,104 @@ const loudnessTargetChoices = [-11, -14, -16, -18, -23];
 /// handoff between tracks.
 const crossfadeSecondsChoices = [0, 2, 4, 6, 8, 10, 12];
 
+/// Where a desktop panel that follows playback opens.
+enum PanelPlacement {
+  /// Beside the page in a wide window, over it in a smaller one.
+  automatic,
+
+  /// Beside the page whenever both fit.
+  side,
+
+  /// Over the whole page area.
+  expanded;
+
+  static PanelPlacement parse(Object? value) =>
+      values.asNameMap()[value] ?? automatic;
+}
+
+/// How the listener arranged the desktop window.
+@immutable
+class DesktopLayout {
+  const DesktopLayout({
+    this.panelWidth = defaultPanelWidth,
+    this.lyrics = PanelPlacement.automatic,
+    this.queue = PanelPlacement.automatic,
+    this.lyricsTextScale = 100,
+    this.sidebarCollapsed = false,
+  });
+
+  factory DesktopLayout.fromJson(Object? data) {
+    if (data is! Map) return const DesktopLayout();
+    return DesktopLayout(
+      panelWidth: _int(
+        data["panel_width"],
+        defaultPanelWidth,
+      ).clamp(minPanelWidth, maxPanelWidth),
+      lyrics: PanelPlacement.parse(data["lyrics"]),
+      queue: PanelPlacement.parse(data["queue"]),
+      lyricsTextScale: switch (data["lyrics_text_scale"]) {
+        final int scale when lyricsTextScales.contains(scale) => scale,
+        _ => 100,
+      },
+      sidebarCollapsed: _bool(data["sidebar_collapsed"], false),
+    );
+  }
+
+  static const defaultPanelWidth = 420;
+  static const minPanelWidth = 340;
+  static const maxPanelWidth = 1600;
+
+  /// Lyrics text sizes to step through, in percent.
+  static const lyricsTextScales = [70, 85, 100, 120, 140, 165, 200];
+
+  /// The width of a panel beside the page, shared by the lyrics and queue. A
+  /// window too narrow for it shows less without changing it.
+  final int panelWidth;
+  final PanelPlacement lyrics;
+  final PanelPlacement queue;
+
+  /// One of [lyricsTextScales].
+  final int lyricsTextScale;
+
+  /// Shows only the sidebar's icons in windows with room for its labels.
+  final bool sidebarCollapsed;
+
+  DesktopLayout copyWith({
+    int? panelWidth,
+    PanelPlacement? lyrics,
+    PanelPlacement? queue,
+    int? lyricsTextScale,
+    bool? sidebarCollapsed,
+  }) => DesktopLayout(
+    panelWidth: panelWidth ?? this.panelWidth,
+    lyrics: lyrics ?? this.lyrics,
+    queue: queue ?? this.queue,
+    lyricsTextScale: lyricsTextScale ?? this.lyricsTextScale,
+    sidebarCollapsed: sidebarCollapsed ?? this.sidebarCollapsed,
+  );
+
+  Map<String, Object?> toJson() => {
+    "panel_width": panelWidth,
+    "lyrics": lyrics.name,
+    "queue": queue.name,
+    "lyrics_text_scale": lyricsTextScale,
+    "sidebar_collapsed": sidebarCollapsed,
+  };
+
+  @override
+  bool operator ==(Object other) =>
+      other is DesktopLayout &&
+      other.panelWidth == panelWidth &&
+      other.lyrics == lyrics &&
+      other.queue == queue &&
+      other.lyricsTextScale == lyricsTextScale &&
+      other.sidebarCollapsed == sidebarCollapsed;
+
+  @override
+  int get hashCode =>
+      Object.hash(panelWidth, lyrics, queue, lyricsTextScale, sidebarCollapsed);
+}
+
 class AppSettings {
   AppSettings({
     required this.downloadDirectory,
@@ -167,6 +268,7 @@ class AppSettings {
     this.lowPowerLimitDownloads = true,
     this.lowPowerDeferAnalysis = true,
     this.autoplaySuggestions = true,
+    this.desktopLayout = const DesktopLayout(),
   });
 
   String downloadDirectory;
@@ -212,6 +314,8 @@ class AppSettings {
   /// Whether songs suggested from what just played follow when the queue
   /// runs out (`application/autoplay.dart`).
   bool autoplaySuggestions;
+
+  DesktopLayout desktopLayout;
 
   DownloadFormat get downloadFormat => DownloadFormat.parse(audioFormat);
 
@@ -278,6 +382,7 @@ class AppSettings {
         data["autoplay_suggestions"],
         defaults.autoplaySuggestions,
       ),
+      desktopLayout: DesktopLayout.fromJson(data["desktop_layout"]),
     );
   }
 
@@ -302,6 +407,7 @@ class AppSettings {
     "low_power_limit_downloads": lowPowerLimitDownloads,
     "low_power_defer_analysis": lowPowerDeferAnalysis,
     "autoplay_suggestions": autoplaySuggestions,
+    "desktop_layout": desktopLayout.toJson(),
   };
 
   AppSettings copy() => AppSettings.fromJson(
@@ -309,11 +415,8 @@ class AppSettings {
     defaultDownloadDirectory: downloadDirectory,
   );
 
-  bool sameAs(AppSettings other) {
-    final mine = toJson();
-    final theirs = other.toJson();
-    return mine.keys.every((key) => mine[key] == theirs[key]);
-  }
+  bool sameAs(AppSettings other) =>
+      jsonEncode(toJson()) == jsonEncode(other.toJson());
 }
 
 class TrackDetails {

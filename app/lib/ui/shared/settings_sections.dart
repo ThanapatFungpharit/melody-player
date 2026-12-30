@@ -677,6 +677,24 @@ SettingsSection appearanceSettings(BuildContext context, MelodyApp app) {
             ],
           ),
         ]),
+        if (!app.isMobile) ...[
+          _sectionDivider,
+          _label(context, "LAYOUT"),
+          _actionRow(
+            const Text("Window layout"),
+            Text(
+              "Panel sizes, the sidebar, and the lyrics text size.",
+              style: context.text.bodySmall,
+            ),
+            OutlinedButton.icon(
+              onPressed: current.desktopLayout == const DesktopLayout()
+                  ? null
+                  : () => app.arrangeDesktop((_) => const DesktopLayout()),
+              icon: const Icon(Icons.restart_alt_rounded),
+              label: const Text("Reset layout"),
+            ),
+          ),
+        ],
         _sectionDivider,
         _label(context, "STARTUP"),
         SwitchListTile(
