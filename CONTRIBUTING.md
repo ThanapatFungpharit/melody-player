@@ -15,11 +15,15 @@ uv run melody-integration          # network tests against YouTube Music
 ```
 
 `melody-check` formats, lints, type-checks (ruff and ty for Python), and
-tests; CI runs exactly these steps. It takes components (`audio`, `app`,
-`worker`, `tools`), `--no-tests`, `--fix`, and `--fail-fast`. To poke at the
-worker directly, use `uv run melody-worker` (for example
-`melody-worker search "query"` or `melody-worker ytmusic get_lyrics
+tests; CI runs exactly these steps on Linux, Windows, and macOS. It takes
+components (`audio`, `app`, `worker`, `tools`), `--no-tests`, `--fix`, and
+`--fail-fast`. To poke at the worker directly, use `uv run melody-worker` (for
+example `melody-worker search "query"` or `melody-worker ytmusic get_lyrics
 browseId=...`); to try a change in the real app, `uv run melody-run`.
+
+Pull requests also build the Windows and Linux bundles, the macOS app, and an
+Android APK (`.github/workflows/native-builds.yml`) with the same `melody-build`
+commands a release uses, without signing secrets.
 
 Tooling lives in `tools/build/` (release artifacts), `tools/dev/` (running from
 source), and `tools/checks/` (validation), with shared helpers in
